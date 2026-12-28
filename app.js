@@ -56,6 +56,25 @@ legende.onAdd = () => {
 legende.addTo(carte);
 const echelle = () => $('carte').classList.toggle('loin', carte.getZoom() < 10);
 carte.on('zoomend', echelle); echelle();
+/* Carte en plein écran ; le bouton Retour du téléphone la referme. */
+const plein = L.control({ position: 'bottomleft' }); let defile = 0;
+plein.onAdd = () => {
+  const b = L.DomUtil.create('button', 'plein-ecran'); b.type = 'button'; b.id = 'plein'; b.textContent = '⤢ Plein écran';
+  L.DomEvent.disableClickPropagation(b); b.onclick = () => (estPlein() ? fermerPlein() : ouvrirPlein()); return b;
+};
+plein.addTo(carte);
+const estPlein = () => document.body.classList.contains('carte-pleine');
+function basculerPlein(oui) {
+  const entier = calque.getLayers().filter(l => l.getBounds).reduce((b, l) => b.extend(l.getBounds()), L.latLngBounds([])), tout = entier.isValid() && carte.getBounds().contains(entier);
+  if (oui) defile = scrollY;
+  document.body.classList.toggle('carte-pleine', oui); $('plein').textContent = oui ? '✕ Fermer la carte' : '⤢ Plein écran';
+  carte.invalidateSize({ animate: false });
+  if (tout) carte.fitBounds(entier, { padding: [30, 30], animate: false }); // vue d'ensemble : on profite de la place
+  if (!oui) scrollTo(0, defile);
+}
+function ouvrirPlein() { if (!estPlein()) { history.pushState({ carte: true }, ''); basculerPlein(true); } }
+function fermerPlein() { if (estPlein()) history.back(); }
+addEventListener('popstate', () => { if (estPlein()) basculerPlein(false); });
 carte.on('popupopen popupclose', e => $('carte').classList.toggle('ouverte', e.type === 'popupopen'));
 const marqueurs = new Map();
 function recentrer(b) {
@@ -96,7 +115,7 @@ function dessinerLieux() {
         (r || []).forEach(x => {
           const b = document.createElement('button'); b.type = 'button';
           b.innerHTML = `${esc(x.nom)}<small>${esc(x.detail)}</small>`;
-          b.onclick = () => { n++; R.lieux[i] = { nom: x.nom, p: x.p }; inp.value = x.nom; sg.hidden = true; garder(); };
+          b.onclick = () => { n++; R.lieux[i] = { nom: x.nom, p: x.p }; inp.value = x.nom; sg.hidden = true; garder(); aCalculer(); };
           sg.append(b);
         });
         sg.hidden = false;
@@ -107,7 +126,7 @@ function dessinerLieux() {
       if (e.key === 'Enter' && !sg.hidden) { e.preventDefault(); const b = sg.querySelector('button'); b && b.click(); }
     };
     d.addEventListener('focusout', e => { if (!d.contains(e.relatedTarget)) setTimeout(() => { sg.hidden = true; }, 200); });
-    if (etape) d.querySelector('button').onclick = () => { R.lieux.splice(i, 1); garder(); dessinerLieux(); };
+    if (etape) d.querySelector('button').onclick = () => { R.lieux.splice(i, 1); garder(); dessinerLieux(); aCalculer(); };
     z.append(d);
   });
 }
@@ -124,6 +143,7 @@ function remplir() {
   majConso();
 }
 let attente;
+const aCalculer = () => { if (actif >= 0) etat('Lieux modifiés : touche « Calculer l’itinéraire » pour mettre à jour le trajet.'); };
 /* ---- Véhicule ---- */
 function appliquerPerso() { M.definir('perso', { nom: 'Autre véhicule', batterie: R.perso.batterie, masse: 1900, cda: 0.68, ref: [130, R.perso.conso * 10], max: R.perso.kw }); }
 function dessinerVoiture() {
@@ -139,7 +159,7 @@ function dessinerVoiture() {
 }
 function changerVoiture(v) {
   R.vehicule = v; garder(); dessinerVoiture(); majConso();
-  if (actif >= 0) { routes.forEach(r => { r.pr = null; }); proposer(); }
+  if (actif >= 0) { routes.forEach(r => { r.pr = null; }); $('auto').disabled ? afficher() : revoir(); }
 }
 $('retourG6').onclick = () => changerVoiture('my25');
 function dessinerReseaux() {
@@ -170,17 +190,17 @@ $('form').addEventListener('change', e => {
   else return;
   garder(); majConso();
   if (actif < 0) return;
-  // Distance et puissance changent la liste ; les autres réglages ne demandent qu'un recalcul.
+  // Distance et puissance changent la liste des bornes ; dans tous les cas les arrêts sont repensés.
   clearTimeout(attente);
   if (id === 'rayon' || id === 'kwMin') attente = setTimeout(() => ouvrir(actif), 900);
-  else { routes.forEach(r => { r.pr = null; }); afficher(); }
+  else { routes.forEach(r => { r.pr = null; }); $('auto').disabled ? afficher() : revoir(); }
 });
 $('ajout-etape').onclick = () => { if (R.lieux.length < 8) { R.lieux.splice(R.lieux.length - 1, 0, null); dessinerLieux(); $('lieu' + (R.lieux.length - 2)).focus(); } };
-$('inverser').onclick = () => { R.lieux.reverse(); garder(); dessinerLieux(); };
+$('inverser').onclick = () => { R.lieux.reverse(); garder(); dessinerLieux(); aCalculer(); };
 $('position').onclick = () => {
   if (!navigator.geolocation) return etat('La position n’est pas disponible sur cet appareil.', true);
   etat('Recherche de ta position…');
-  navigator.geolocation.getCurrentPosition(p => { etat(''); R.lieux[0] = { nom: 'Ma position', p: [p.coords.longitude, p.coords.latitude] }; garder(); dessinerLieux(); },
+  navigator.geolocation.getCurrentPosition(p => { etat(''); R.lieux[0] = { nom: 'Ma position', p: [p.coords.longitude, p.coords.latitude] }; garder(); dessinerLieux(); aCalculer(); },
     () => etat('Position introuvable. Autorise la localisation pour ce site, ou saisis une adresse.', true), { timeout: 15000, enableHighAccuracy: true });
 };
 $('caler').onclick = () => {
@@ -254,8 +274,7 @@ $('quand').onchange = e => {
   attenteDepart = setTimeout(async () => { // le jour et l'heure se choisissent l'un après l'autre
     if (actif < 0 || $('auto').disabled) return;
     const moi = jeton; afficher(); await relireTrafic(); if (moi !== jeton || actif < 0) return;
-    // Les stations ouvertes dépendent de l'heure : on repropose, sauf si des arrêts ont été réglés à la main.
-    if ([...choix.values()].every(v => v.cible == null && v.min == null && !v.voulu)) proposer(); else afficher();
+    revoir(); // les stations ouvertes dépendent de l'heure
   }, 800);
 };
 function txtDepart() {
@@ -345,7 +364,7 @@ async function ouvrir(i) {
   if (moi !== jeton) return;
   $('auto').disabled = false; etat(souci, true);
   if (arretsLien) { arretsLien.forEach(([id, c, m]) => r.bornes.some(b => b.id === id) && choix.set(id, { cible: c, min: m })); arretsLien = null; afficher(); }
-  else if (r.bornes.length && ![...choix.keys()].some(id => r.bornes.some(b => b.id === id))) proposer(souci);
+  else if (r.bornes.length) choisies(r).length ? revoir(souci) : proposer(souci);
   else afficher();
 }
 const DETOUR_MAX = 20; // min : au-delà, c'est souvent l'aire du sens opposé
@@ -427,32 +446,48 @@ function candidates(r, pr) {
   return visibles(r).filter(b => b.kw >= R.kwMin && !b.indispo).map(b => ({ ...b,
     malus: (R.appoint.includes(b.op) ? MALUS : 0) + (b.etat && b.etat.occupes && !b.etat.libres && dans(b) < 2 ? MALUS : 0) + (b.etat && !(b.etat.enPanne && !M.ouverte(b.horaires, Date.now())) ? 10 * b.etat.hs / b.etat.total : 0) }));
 }
+/* Choisit les arrêts. garde : arrêts à conserver ; les autres sont cherchés après le km `depuis`. Renvoie le plan, ou null sans rien changer. */
+function planifier(r, garde, depuis, malusArret, reglages = new Map()) {
+  const pr = profil(r), anciens = new Map(choix), exclus = new Set(garde.map(b => b.id)), poser = l => { choix.clear(); l.forEach(b => choix.set(b.id, anciens.get(b.id) || AUTO())); };
+  const impose = garde.map(b => ({ ...b, impose: true })); let plan;
+  // Les recharges décalent les passages : si une station retenue se révèle fermée à l'heure réelle, on recommence sans elle.
+  for (let i = 0; i < 6; i++) {
+    poser(garde); annoter(r, pr);
+    plan = M.planAuto(pr, [...impose, ...candidates(r, pr).filter(b => b.km > depuis && !exclus.has(b.id)).map(b => ({ ...b, ...reglages.get(b.id) }))], { ...conditions(), malusArret });
+    if (!plan) { choix.clear(); anciens.forEach((v, k) => choix.set(k, v)); return null; }
+    poser(plan); if (!reglages.size) plan.forEach(b => b.impose || choix.set(b.id, AUTO()));
+    annoter(r, pr);
+    const f = r.bornes.filter(b => choix.has(b.id) && b.indispo && !garde.some(g => g.id === b.id)); if (!f.length) break;
+    f.forEach(b => exclus.add(b.id));
+  }
+  return plan;
+}
+function bilan(avant, plan, sinon) {
+  const noms = l => l.map(b => b.nom).join(', '), moins = avant.filter(b => !choix.has(b.id)), plus = plan.filter(b => !avant.some(a => a.id === b.id));
+  etat([moins.length && `Arrêt${moins.length > 1 ? 's' : ''} retiré${moins.length > 1 ? 's' : ''} : ${noms(moins)}.`, plus.length && `Ajouté${plus.length > 1 ? 's' : ''} : ${noms(plus)}.`].filter(Boolean).join(' ') || sinon);
+}
+const regle = b => b.cible != null || b.min != null || b.voulu; // arrêt réglé ou coché à la main
 /* Un niveau a été changé à l'arrêt `id` : les arrêts jusqu'à lui restent, ainsi que ceux cochés à la main ; la suite est replanifiée.
    Charger plus, c'est vouloir s'arrêter moins : un arrêt de plus doit faire gagner au moins 15 min. */
 function replanifier(id) {
-  const r = routes[actif], pr = profil(r), km = r.bornes.find(b => b.id === id).km, avant = choisies(r);
-  annoter(r, pr);
-  const garde = avant.filter(b => b.km <= km || b.voulu), ids = new Set(garde.map(b => b.id));
-  const plan = M.planAuto(pr, [...garde.map(b => ({ ...b, impose: true })), ...candidates(r, pr).filter(b => b.km > km && !ids.has(b.id)).map(b => ({ ...b, ...choix.get(b.id) }))], { ...conditions(), malusArret: MALUS });
-  if (!plan) { afficher(); return etat('Avec ce niveau, aucune suite d’arrêts ne convient : les arrêts n’ont pas été changés.', true); }
-  const pris = new Map(plan.map(b => [b.id, choix.get(b.id) || AUTO()]));
-  choix.clear(); pris.forEach((v, k) => choix.set(k, v));
+  const r = routes[actif], km = r.bornes.find(b => b.id === id).km, avant = choisies(r);
+  const plan = planifier(r, avant.filter(b => b.km <= km || b.voulu), km, MALUS, new Map(choix));
   afficher();
-  const noms = l => l.map(b => b.nom).join(', '), moins = avant.filter(b => !choix.has(b.id)), plus = plan.filter(b => !avant.some(a => a.id === b.id));
-  const bilan = moins.length || plus.length ? '' : plan.filter(b => b.km > km).length ? 'Itinéraire recalculé : les arrêts suivants restent utiles.' : 'Itinéraire recalculé.';
-  etat([moins.length && `Arrêt${moins.length > 1 ? 's' : ''} retiré${moins.length > 1 ? 's' : ''} : ${noms(moins)}.`, plus.length && `Ajouté${plus.length > 1 ? 's' : ''} : ${noms(plus)}.`].filter(Boolean).join(' ') || bilan);
+  if (!plan) return etat('Avec ce niveau, aucune suite d’arrêts ne convient : les arrêts n’ont pas été changés.', true);
+  bilan(avant, plan, plan.some(b => b.km > km) ? 'Itinéraire recalculé : les arrêts suivants restent utiles.' : 'Itinéraire recalculé.');
+}
+/* Un réglage général a changé : les arrêts sont repensés, sauf ceux réglés à la main et, pendant le suivi, ceux déjà passés. */
+function revoir(souci) {
+  const r = routes[actif], avant = choisies(r), depuis = suivi && suivi.km ? suivi.km : -1, garde = avant.filter(b => regle(b) || b.km <= depuis);
+  const plan = planifier(r, garde, depuis, garde.length ? MALUS : 0);
+  afficher();
+  if (!plan) return etat('Avec ces réglages, aucun enchaînement de bornes ne convient : les arrêts n’ont pas été changés. Ajoute un réseau, élargis la distance ou baisse les niveaux demandés.', true);
+  if (souci) return etat(souci, true);
+  bilan(avant, plan, garde.length ? 'Itinéraire recalculé, tes arrêts réglés à la main sont conservés.' : 'Itinéraire recalculé : mêmes arrêts.');
 }
 function proposer(souci) {
-  const r = routes[actif], pr = profil(r), exclus = new Set(); let plan;
   choix.clear();
-  // Les recharges décalent les passages : si une station retenue se révèle fermée à l'heure réelle, on recommence sans elle.
-  for (let i = 0; i < 6; i++) {
-    choix.clear(); annoter(r, pr);
-    plan = M.planAuto(pr, candidates(r, pr).filter(b => !exclus.has(b.id)), conditions()); if (!plan) break;
-    plan.forEach(b => choix.set(b.id, AUTO())); annoter(r, pr);
-    const f = r.bornes.filter(b => choix.has(b.id) && b.indispo); if (!f.length) break;
-    f.forEach(b => exclus.add(b.id));
-  }
+  const plan = planifier(routes[actif], [], -1, 0);
   afficher();
   if (!plan) etat('Aucun enchaînement de bornes ne permet ce trajet avec ces réglages. Ajoute un opérateur, élargis la distance ou augmente la recharge maximale.', true);
   else etat(souci || '', true);
@@ -603,7 +638,7 @@ function afficherBornes(r, pr, c) {
     l.onmouseleave = () => { clearTimeout(vise); clearTimeout(deplace); viser(b, false); };
     l.querySelector('input').onfocus = e => { if (e.target.matches(':focus-visible')) viser(b, true); }; l.querySelector('input').onblur = () => viser(b, false);
     l.querySelector('.voir').onclick = e => { // téléphone : pas de survol
-      e.preventDefault(); $('carte').scrollIntoView({ behavior: 'smooth' });
+      e.preventDefault(); ouvrirPlein();
       carte.setView(ll(b.p), Math.max(12, carte.getZoom()), { animate: false }); marqueurs.get(b.id).openPopup();
     };
     $('bornes').append(l);
@@ -641,6 +676,7 @@ async function garderEcran() {
 }
 function panneauSuivi(html, alarme, boutons = []) {
   const d = $('suivi'); d.hidden = false; d.classList.toggle('alarme', !!alarme); d.innerHTML = html;
+  if (alarme) fermerPlein(); // l'alerte s'affiche dans le panneau
   const l = document.createElement('div'); l.className = 'liens';
   [...boutons, ['Arrêter le suivi', arreterSuivi]].forEach(([t, f], i) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; if (boutons.length && !i) b.className = 'principal'; b.onclick = f; l.append(b); });
   d.append(l);
@@ -697,6 +733,7 @@ async function pointer() {
     noterSuivi();
     const pj = M.projeter(r.tr, p), c = conditions(), pr = profil(r), sim = M.simuler(pr, choisies(r), c);
     if (suivi !== s) return;
+    s.km = pj.km;
     if (s.moi) s.moi.setLatLng(ll(p)); else s.moi = L.circleMarker(ll(p), { radius: 9, color: '#fff', weight: 3, fillColor: '#1F5FBF', fillOpacity: 1 }).addTo(carte);
     const soc = Math.round(M.socAu(pr, sim.arrets, c, pj.km)), fin = R.lieux[R.lieux.length - 1];
     const via = R.lieux.slice(1, -1).filter(l => M.projeter(r.tr, l.p).km > pj.km + 1);

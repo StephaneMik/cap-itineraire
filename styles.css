@@ -89,3 +89,8 @@ body.verrouille { display: grid; grid-template-columns: 1fr; place-items: center
 
 /* Départ */
 .quand { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; } .quand label { flex-direction: row; align-items: center; gap: 8px; } .quand label:first-child { flex: 1 1 190px; } .quand label:first-child select { flex: 1; } .quand select, .quand input { color: var(--text); font-size: 15px; } .quand [hidden] { display: none; }
+
+/* Carte en plein écran */
+.plein-ecran { min-height: 44px; padding: 8px 14px; background: #fff; box-shadow: 0 1px 4px #0004; font-weight: 600; } .leaflet-bottom.leaflet-left { margin-bottom: 26px; }
+.carte-pleine { overflow: hidden; } .carte-pleine #panneau { visibility: hidden; } @media (max-width: 860px) { .carte-pleine #panneau { display: none; } } .carte-pleine #carte { position: fixed; inset: 0; width: 100%; height: 100dvh; z-index: 1000; }
+@media (max-width: 860px) { .carte-pleine .ouverte .leaflet-control-container .leaflet-top { display: block; } }
