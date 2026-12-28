@@ -17,6 +17,15 @@
   <form id="form" autocomplete="off">
     <div id="lieux"></div>
     <div class="ligne"><button type="button" id="ajout-etape">+ Étape</button><button type="button" id="inverser">Inverser</button><button type="button" id="position">Partir d’ici</button></div>
+    <button id="calculer" class="principal">Calculer l’itinéraire</button>
+    <p id="etat" role="status" hidden></p>
+    <section id="resultats" hidden>
+      <div id="variantes"></div>
+      <div id="synthese"></div>
+      <div id="deroule"></div>
+      <div class="ligne"><button type="button" id="auto" class="principal">Proposer les arrêts</button><button type="button" id="vider">Tout décocher</button></div>
+      <div class="ligne"><a id="gmaps" class="bouton" target="_blank" rel="noopener">Tout le trajet dans Google Maps</a><a id="waze" class="bouton" target="_blank" rel="noopener">Waze</a><button type="button" id="partager">Envoyer à mon autre appareil</button></div>
+    </section>
     <details open><summary>Vitesses et conditions</summary>
       <table class="vitesses"><thead><tr><th>Route</th><th>Vitesse moyenne</th><th>Consommation</th></tr></thead><tbody id="vitesses"></tbody></table>
       <div class="grille">
@@ -42,7 +51,6 @@
       </div>
     </details>
     <details><summary>Ma voiture</summary>
-      <label>Version <select id="vehicule"></select></label>
       <label>Correction de consommation <span class="u"><input id="correction" type="number" min="-40" max="60" step="1"> %</span></label>
       <p class="note">Pour caler l’application sur ta voiture : roule un moment à vitesse stable, puis saisis ce qu’affiche l’ordinateur de bord. La température utilisée est celle indiquée plus haut.</p>
       <div class="grille">
@@ -51,15 +59,8 @@
       </div>
       <button type="button" id="caler">Calculer la correction</button>
     </details>
-    <button id="calculer" class="principal">Calculer l’itinéraire</button>
   </form>
-  <p id="etat" role="status" hidden></p>
-  <section id="resultats" hidden>
-    <div id="variantes"></div>
-    <div id="synthese"></div>
-    <div id="deroule"></div>
-    <div class="ligne"><button type="button" id="auto" class="principal">Proposer les arrêts</button><button type="button" id="vider">Tout décocher</button></div>
-    <div class="ligne"><a id="gmaps" class="bouton" target="_blank" rel="noopener">Ouvrir dans Google Maps</a><button type="button" id="partager">Envoyer à mon autre appareil</button></div>
+  <section id="liste" hidden>
     <h2>Bornes sur le trajet</h2>
     <div class="direct"><span id="direct" role="status"></span><button type="button" id="actualiser">Actualiser l’état</button></div>
     <div id="bornes"></div>

@@ -4,16 +4,14 @@
 const R = 6371008.8, RAD = Math.PI / 180, G = 9.81;
 
 /* Batterie utile (kWh) et courbe de recharge approchée [niveau %, kW].
-   Courbes calées sur les durées 10-80 % annoncées (environ 12 et 20 min). */
+   Courbe calée sur la durée 10-80 % annoncée (environ 12 min). */
 const VEHICULES = {
-  my25: { nom: 'G6 Performance 2025 et après (80,8 kWh)', batterie: 80, masse: 2300,
+  my25: { nom: 'G6 Performance (80,8 kWh)', batterie: 80, masse: 2300,
     courbe: [[0, 250], [8, 400], [15, 440], [35, 390], [50, 310], [65, 230], [80, 140], [90, 70], [100, 12]] },
-  my24: { nom: 'G6 Performance 2024 (87,5 kWh)', batterie: 87.5, masse: 2220,
-    courbe: [[0, 180], [8, 270], [20, 275], [35, 235], [50, 190], [65, 150], [80, 105], [90, 50], [100, 10]] },
 };
-const TYPES = ['autoroute', 'nationale', 'departementale', 'ville'];
+const TYPES = ['autoroute', 'voieRapide', 'nationale', 'departementale', 'ville'];
 const CDA = 0.657, CRR = 0.009, RENDEMENT = 0.86, REGEN = 0.7;
-const ARRETS = { autoroute: 0, nationale: 5, departementale: 12, ville: 35 }; // Wh/km perdus en relances
+const ARRETS = { autoroute: 0, voieRapide: 0, nationale: 5, departementale: 12, ville: 35 }; // Wh/km perdus en relances
 
 function distance(a, b) { // [lon, lat], en mètres
   const s = Math.sin((b[1] - a[1]) * RAD / 2) ** 2 +
@@ -35,11 +33,11 @@ function consommation(type, vitesse, c) {
 /* vitesse : vitesse libre estimée par le service d'itinéraire, en km/h */
 function typeRoute(classes, ref, vitesse) {
   // Les serveurs publics n'envoient pas toujours les classes : la référence « A 6 » ou une vitesse
-  // libre de 95 km/h et plus suffisent. Les portions limitées à 90 comptent comme voie rapide.
-  if (classes.includes('motorway') || vitesse >= 95) return 'autoroute';
+  // libre de 95 km/h et plus suffisent. OSRM compte 80 % de la limite : 104 pour 130, 88 pour 110, 72 pour 90.
+  if (vitesse >= 95) return 'autoroute';
   if (vitesse < 45) return 'ville';
-  if (/(^|;)\s*A\s?\d/.test(ref || '')) return vitesse >= 75 ? 'autoroute' : 'nationale';
-  if (/(^|;)\s*N\s?\d/.test(ref || '') || vitesse >= 80) return 'nationale';
+  if (vitesse >= 80) return 'voieRapide';
+  if (classes.includes('motorway') || /(^|;)\s*[AN]\s?\d/.test(ref || '')) return 'nationale';
   return 'departementale';
 }
 
@@ -220,6 +218,18 @@ const OPERATEURS = [
   ['lidl', 'Lidl', /\blidl\b/i, 100], ['leclerc', 'E.Leclerc', /leclerc/i, 100],
 ].map(([id, nom, re, kw]) => ({ id, nom, re, kw }));
 
+/* Tarifs publics hors abonnement, en France, relevés dans la presse en décembre 2026 (Bevolt, meilleurecharge.fr, lodmi.com).
+   La base nationale ne les donne presque jamais : ce sont des repères par réseau, pas le prix exact d'une station. */
+const TARIFS_DATE = 'décembre 2026';
+const TARIFS = {
+  electra: '0,64 €/kWh par carte ; 0,39 à 0,64 € dans l’appli selon l’heure', atlante: 'environ 0,54 €/kWh (pas de grille publiée)',
+  ionity: '0,55 à 0,62 €/kWh selon la station', fastned: '0,61 €/kWh ; 0,55 € dans l’appli', powerdot: '0,39 à 0,62 €/kWh selon la station',
+  bump: '0,39 à 0,49 €/kWh', tesla: '0,42 à 0,70 €/kWh pour les autres marques, selon la station et l’heure', total: '0,62 à 0,65 €/kWh au-delà de 50 kW',
+  allego: '0,59 €/kWh ; 0,56 € dans l’appli', engie: '0,60 à 0,69 €/kWh ; 0,54 € dans l’appli', driveco: '0,49 à 0,54 €/kWh dans les stations Carrefour, non connu ailleurs',
+  zunder: 'environ 0,59 €/kWh', lidl: '0,39 €/kWh', leclerc: '0,25 à 0,45 €/kWh', izivia: '0,35 à 0,55 €/kWh',
+};
+const couleur = kw => (kw >= 300 ? 'rouge' : kw >= 150 ? 'orange' : kw >= 100 ? 'vert' : 'bleu');
+
 function kilowatts(txt) {
   const v = String(txt || '').split(/[;,/]/).map(x => {
     const m = /(\d+(?:\.\d+)?)\s*(kw|kva|w)?/i.exec(x);
@@ -246,21 +256,23 @@ function lireBornes(elements, ids) {
       continue;
     }
     res.push({ id: el.type[0] + el.id, op: op.id, opNom: op.nom, nom: t.name || t.branch || t['addr:city'] || op.nom,
-      p: [lon, lat], kw: lu || op.kw, suppose: !lu, nb });
+      p: [lon, lat], kw: lu || op.kw, suppose: !lu, nb,
+      adresse: [[t['addr:housenumber'], t['addr:street']].filter(Boolean).join(' '), [t['addr:postcode'], t['addr:city']].filter(Boolean).join(' ')].filter(Boolean).join(', ') });
   }
   return res;
 }
 
 /* ---- Base nationale : liste des stations et état en direct ---- */
-/* lignes de bornes-france.json : [réseau, nom, lon, lat, [[kW, "point point…"], …]]
+/* lignes de bornes-france.json : [réseau, nom, lon, lat, [[kW, "point point…"], …], adresse]
    Seuls les points d'au moins kwMin comptent, pour la puissance comme pour les places libres. */
 function lireStations(lignes, ids, kwMin = 0) {
   const res = [];
-  for (const [op, nom, lon, lat, groupes] of lignes) {
+  for (const [op, nom, lon, lat, groupes, adresse] of lignes) {
     if (!ids.includes(op)) continue;
     const g = groupes.filter(x => x[0] >= kwMin); if (!g.length) continue;
     const opNom = OPERATEURS.find(o => o.id === op).nom, pdc = g.flatMap(x => x[1].split(' '));
-    res.push({ id: 'n' + groupes[0][1].split(' ')[0], op, opNom, nom: nom || opNom, p: [lon, lat], kw: g[0][0], suppose: false, nb: pdc.length, pdc });
+    res.push({ id: 'n' + groupes[0][1].split(' ')[0], op, opNom, nom: nom || opNom, p: [lon, lat], kw: g[0][0], suppose: false, nb: pdc.length, pdc, adresse: adresse || '',
+      groupes: groupes.map(x => ({ kw: x[0], pdc: x[1].split(' ') })) });
   }
   return res;
 }
@@ -290,7 +302,7 @@ function etatStation(b, direct) {
   return r;
 }
 
-root.Moteur = { VEHICULES, TYPES, OPERATEURS, ARRET_FIXE, distance, consommation, typeRoute, lireTrajet, echantillon,
+root.Moteur = { TARIFS, TARIFS_DATE, couleur, VEHICULES, TYPES, OPERATEURS, ARRET_FIXE, distance, consommation, typeRoute, lireTrajet, echantillon,
   pointAu, indiceAu, interp, profil, projeter, tempsCharge, besoin, simuler, planAuto, kilowatts, lireBornes, lireStations, lireDirect, etatStation };
 if (typeof module !== 'undefined') module.exports = root.Moteur;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -40,9 +40,10 @@ def lire(flux):
         s = next((s for dx in (-1, 0, 1) for dy in (-1, 0, 1) for s in cases[cx + dx, cy + dy]
                   if s['op'] == op and metres(s['p'], (lon, lat)) < RAYON), None)
         if not s:
-            s = {'op': op, 'noms': collections.Counter(), 'p': (lon, lat), 'pdc': []}
+            s = {'op': op, 'noms': collections.Counter(), 'adresses': collections.Counter(), 'p': (lon, lat), 'pdc': []}
             stations.append(s); cases[cx, cy].append(s)
         s['noms'][' '.join((r.get('nom_station') or '').split())[:80]] += 1
+        s['adresses'][' '.join((r.get('adresse_station') or '').split()).strip(' ,')[:140]] += 1
         s['pdc'].append((pdc, round(kw)))
     # Quelques stations isolées sont à l'étranger (Bruxelles…) : la France a partout 6 stations à moins de 60 km.
     return [s for s in stations if sum(metres(s['p'], t['p']) < 60000 for t in stations) >= 6]
@@ -53,7 +54,7 @@ def ligne(s):
     for i, kw in sorted(s['pdc']): parkw[kw].append(i)
     nom = re.sub(r'^IONITY GmbH (?=IONITY)', '', s['noms'].most_common(1)[0][0])
     return [s['op'], nom, round(s['p'][0], 5), round(s['p'][1], 5),
-            [[kw, ' '.join(parkw[kw])] for kw in sorted(parkw, reverse=True)]]
+            [[kw, ' '.join(parkw[kw])] for kw in sorted(parkw, reverse=True)], s['adresses'].most_common(1)[0][0]]
 
 def main():
     if len(sys.argv) > 1: flux = open(sys.argv[1], encoding='utf-8', newline='')

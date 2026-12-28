@@ -81,6 +81,15 @@ async function bornesFrance() {
   return liste;
 }
 
+/* « 21000 Dijon » : complète les adresses qui n'indiquent pas la commune. */
+const communes = new Map();
+function commune(p) {
+  const cle = p.join();
+  if (!communes.has(cle)) communes.set(cle, json(`https://data.geopf.fr/geocodage/reverse?limit=1&index=address&lon=${p[0]}&lat=${p[1]}`, {}, 8000)
+    .then(r => { const x = r.features[0].properties; return `${x.postcode} ${x.city}`; }).catch(() => { communes.delete(cle); return ''; }));
+  return communes.get(cle);
+}
+
 /* État en direct de toute la France (environ 2 Mo), réutilisé pendant `age` ms. */
 const DIRECT = 'https://proxy.transport.data.gouv.fr/resource/consolidation-nationale-irve-dynamique';
 let flux = null;
@@ -139,5 +148,5 @@ async function detours(tr, liste, suivi) {
     await pause(1000);
   }
 }
-return { chercher, itineraires, altitudes, bornesFrance, bornesOSM, direct, detours };
+return { chercher, itineraires, altitudes, bornesFrance, bornesOSM, commune, direct, detours };
 })();

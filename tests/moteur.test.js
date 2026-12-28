@@ -2,7 +2,7 @@
 const test = require('node:test'), assert = require('node:assert');
 const M = require('../moteur.js');
 const C = { vehicule: 'my25', temperature: 23, charge: 100, correction: 1, socDepart: 90, socMin: 10, socArrivee: 15, socMax: 80,
-  vitesses: { autoroute: 120, nationale: 85, departementale: 65, ville: 30 } };
+  vitesses: { autoroute: 120, voieRapide: 105, nationale: 85, departementale: 65, ville: 30 } };
 const entre = (x, a, b) => assert.ok(x >= a && x <= b, `${x} hors de [${a}, ${b}]`);
 
 test('consommation proche des valeurs publiées (Wh/km)', () => {
@@ -12,7 +12,6 @@ test('consommation proche des valeurs publiées (Wh/km)', () => {
 });
 test('durée 10-80 % proche des données constructeur', () => {
   entre(M.tempsCharge(10, 80, 500, C), 11, 14);
-  entre(M.tempsCharge(10, 80, 500, { ...C, vehicule: 'my24' }), 18, 23);
   assert.ok(M.tempsCharge(10, 80, 150, C) > 20);
 });
 function ligne(n) { // n km d'autoroute plein nord
@@ -63,6 +62,8 @@ test('bornes OSM : opérateur, puissance, regroupement', () => {
 });
 test('autoroute reconnue sans classe (réponse réelle du serveur OSRM public)', () => {
   assert.equal(M.typeRoute([], 'A 6', 102), 'autoroute');
+  assert.equal(M.typeRoute([], 'A 6a', 88), 'voieRapide');
+  assert.equal(M.typeRoute([], 'N 165', 88), 'voieRapide');
   assert.equal(M.typeRoute([], 'A 6b', 60), 'nationale');
   assert.equal(M.typeRoute([], 'N 7', 64), 'nationale');
   assert.equal(M.typeRoute([], 'D 906', 64), 'departementale');
@@ -97,4 +98,9 @@ test('puissance souhaitée : seuls les points assez puissants sont comptés', ()
   assert.deepEqual(M.lireStations(l, ['electra'], 300).map(b => [b.kw, b.nb, b.pdc]), [[400, 2, ['A', 'B']]]);
   assert.equal(M.lireStations(l, ['electra'], 100)[0].nb, 5);
   assert.equal(M.lireStations(l, ['electra'], 500).length, 0);
+});
+test('couleur selon la puissance, tarif et adresse connus pour chaque réseau', () => {
+  assert.deepEqual([400, 300, 299, 150, 149, 100, 99].map(M.couleur), ['rouge', 'rouge', 'orange', 'orange', 'vert', 'vert', 'bleu']);
+  for (const o of M.OPERATEURS) assert.ok(M.TARIFS[o.id], o.id);
+  assert.ok(M.lireStations(require('../bornes-france.json'), M.OPERATEURS.map(o => o.id)).every(b => b.adresse));
 });
