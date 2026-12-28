@@ -31,3 +31,6 @@ Limites : pas de vent, de péage ni de prévision d'occupation ; pas d'état en 
 ## Essai et tests
     python3 -m http.server 8765      # puis http://localhost:8765/
     node --test tests/*.test.js
+
+## Données et batterie
+Rien ne tourne quand l'application est masquée ou fermée : minuteries arrêtées, pas de GPS continu ni de tâche de fond. Un relevé de l'état des bornes pèse 2 Mo.

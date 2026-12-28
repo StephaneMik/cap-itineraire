@@ -125,3 +125,8 @@ test('trajet restant, tracés différents et batterie estimée', () => {
   const pr = M.profil(tr, null, C), s = M.simuler(pr, [{ km: 200, kw: 300, cible: 70 }], C);
   entre(M.socAu(pr, s.arrets, C, 0), 89.9, 90); entre(M.socAu(pr, s.arrets, C, 300) - s.socFinal, -0.1, 0.1);
 });
+test('état : un point sans nouvelle depuis 7 jours est sans info', () => {
+  const t = 1e12, j = 864e5, d = new Map([['A', { t: t - j, etat: 'en_service', occ: 'libre' }], ['B', { t: t - 8 * j, etat: 'en_service', occ: 'libre' }], ['C', { t: t - 8 * j, etat: 'hors_service', occ: 'inconnu' }]]);
+  const e = M.etatStation({ pdc: ['A', 'B', 'C'] }, d, t);
+  assert.deepEqual([e.libres, e.inconnus, e.hs, e.enPanne], [1, 1, 1, false]);
+});

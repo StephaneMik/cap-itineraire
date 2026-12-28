@@ -348,8 +348,9 @@ function lireDirect(csv, voulus) {
   return res;
 }
 /* Résumé d'une station : null si rien n'est publié pour elle. */
-function etatStation(b, direct) {
-  const l = (b.pdc || []).map(id => direct.get(id)).filter(Boolean);
+/* Un point « libre » ou « occupé » sans nouvelle depuis 7 jours est compté sans info. */
+function etatStation(b, direct, maintenant = Date.now()) {
+  const l = (b.pdc || []).map(id => direct.get(id)).filter(x => x && (x.etat === 'hors_service' || maintenant - x.t < 7 * 864e5));
   if (!l.length) return null;
   const n = f => l.filter(f).length;
   const hs = n(x => x.etat === 'hors_service'), marche = x => x.etat === 'en_service';

@@ -315,16 +315,23 @@ async function lireEtat(r, age) {
   r.bornes.forEach(b => { b.etat = direct.points ? M.etatStation(b, direct.points) : null; });
 }
 const heure = t => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+/* Camembert : vert libre, orange occupé, rouge hors service, gris sans info. Le texte à côté dit la même chose. */
+function camembert(e) {
+  if (!e) return '<i class="cam"></i>';
+  let a = 0; const parts = [[e.libres, '#2E9E5B'], [e.occupes, '#F08C1A'], [e.hs, '#C62828'], [e.inconnus, '#B9BDB9']].filter(x => x[0] > 0)
+    .map(([n, c]) => { const d = a; a += n / e.total * 100; return `${c} ${d.toFixed(1)}% ${a.toFixed(1)}%`; });
+  return `<i class="cam" style="background:conic-gradient(${parts.join(',')})"></i>`;
+}
 function txtEtat(b) {
   const e = b.etat;
-  if (!e) return '<small>état non communiqué</small>';
-  const j = (Date.now() - e.maj) / 864e5, vieux = j > 1 ? ` (donnée d’il y a ${Math.round(j)} j)` : '';
-  if (e.enPanne) return `<small class="rouge">station hors service${vieux}</small>`;
+  if (!e) return `<small class="dispo">${camembert(null)}<span>état non communiqué</span></small>`;
+  const j = (Date.now() - e.maj) / 864e5, vieux = j > 1 ? ` (donnée d’il y a ${Math.round(j)} j)` : `, depuis ${heure(e.maj)}`;
+  if (e.enPanne) return `<small class="dispo rouge">${camembert(e)}<span>aucun point en service (panne ou parking fermé)${vieux}</span></small>`;
   const l = [];
   if (e.libres || e.occupes) l.push(`${e.libres} libre${e.libres > 1 ? 's' : ''} sur ${e.total}`);
   if (e.hs) l.push(`${e.hs} HS`);
   if (e.inconnus) l.push(`${e.inconnus} sans info`);
-  return `<small class="${e.libres ? 'vert' : 'orange'}">${l.join(', ')}${vieux}</small>`;
+  return `<small class="dispo ${e.libres ? 'vert' : 'orange'}">${camembert(e)}<span>${l.join(', ')}${j > 1 ? vieux : ''}</span></small>`;
 }
 async function actualiser(age) {
   const r = routes[actif]; if (!r || !r.bornes || !r.bornes.length) return;
@@ -334,15 +341,33 @@ async function actualiser(age) {
   if (r === routes[actif]) afficher();
 }
 $('actualiser').onclick = () => actualiser(15000);
-// Toutes les 5 min quand l'application est à l'écran, et à son retour au premier plan
-setInterval(() => { if (!document.hidden) actualiser(240000); }, 300000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) actualiser(240000); });
+/* ---- Économie : rien ne tourne quand l'application n'est pas à l'écran ----
+   Un relevé pèse 2 Mo : toutes les 10 min, et plus rien après 30 min sans toucher l'écran. Pendant le suivi, c'est lui qui s'en charge. */
+const RELEVE_MS = 600000, INACTIF_MS = 1800000;
+let minuteur = null, touche = Date.now();
+for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { touche = Date.now(); }, { passive: true });
+function veiller() {
+  clearInterval(minuteur); minuteur = null;
+  if (suivi) { clearInterval(suivi.minuteur); suivi.minuteur = null; }
+  if (document.hidden) return;
+  minuteur = setInterval(() => { if (!suivi && Date.now() - touche < INACTIF_MS) actualiser(RELEVE_MS - 60000); }, RELEVE_MS);
+  if (suivi) suivi.minuteur = setInterval(pointer, SUIVI_MS);
+}
+document.addEventListener('visibilitychange', () => {
+  veiller();
+  if (document.hidden) return;
+  touche = Date.now();
+  if (suivi) { garderEcran(); pointer(); } else actualiser(RELEVE_MS - 60000);
+});
 
 function proposer(souci) {
   const r = routes[actif], pr = profil(r);
+  // L'état lu maintenant ne dit rien d'un passage dans plus de 3 h : un parking fermé ce soir sera rouvert demain.
+  const dans = b => ((departPrevu() || Date.now()) - Date.now()) / 36e5 + M.interp(pr.km, pr.heures, b.km);
+  const ecartee = b => b.etat && b.etat.enPanne && (dans(b) < 3 || Date.now() - b.etat.maj > 864e5);
   // Stations en panne écartées. Réseau d'appoint, station pleine atteinte dans les 2 h ou points HS : retenus seulement si le gain dépasse le malus.
-  const cand = visibles(r).filter(b => b.kw >= R.kwMin && !(b.etat && b.etat.enPanne)).map(b => ({ ...b,
-    malus: (R.appoint.includes(b.op) ? MALUS : 0) + (b.etat && b.etat.occupes && !b.etat.libres && M.interp(pr.km, pr.heures, b.km) < 2 ? MALUS : 0) + (b.etat ? 10 * b.etat.hs / b.etat.total : 0) }));
+  const cand = visibles(r).filter(b => b.kw >= R.kwMin && !ecartee(b)).map(b => ({ ...b,
+    malus: (R.appoint.includes(b.op) ? MALUS : 0) + (b.etat && b.etat.occupes && !b.etat.libres && dans(b) < 2 ? MALUS : 0) + (b.etat ? 10 * b.etat.hs / b.etat.total : 0) }));
   const plan = M.planAuto(pr, cand, conditions());
   choix.clear();
   if (plan) plan.forEach(b => choix.set(b.id, AUTO()));
@@ -394,8 +419,8 @@ function fiche(b, bouton) {
   const groupes = (b.groupes || [{ kw: b.kw, pdc: [] }]).map(g => {
     const e = direct && direct.points && g.pdc.length ? M.etatStation(g, direct.points) : null, n = g.pdc.length || b.nb;
     const dispo = !e ? (n ? `${n} point${n > 1 ? 's' : ''}, état non communiqué` : 'état non communiqué')
-      : e.enPanne ? '<span class="rouge">hors service</span>' : `<b>${e.libres} libre${e.libres > 1 ? 's' : ''}</b> sur ${e.total}${e.hs ? `, ${e.hs} HS` : ''}${e.inconnus ? `, ${e.inconnus} sans info` : ''}`;
-    return `<li>${puce(g.kw)} ${dispo}</li>`;
+      : e.enPanne ? '<span class="rouge">panne ou parking fermé</span>' : `<b>${e.libres} libre${e.libres > 1 ? 's' : ''}</b> sur ${e.total}${e.hs ? `, ${e.hs} HS` : ''}${e.inconnus ? `, ${e.inconnus} sans info` : ''}`;
+    return `<li>${camembert(e)} ${puce(g.kw)} ${dispo}</li>`;
   }).join('');
   d.innerHTML = `<h3>${logo(b)}<span>${titre(b)}</span></h3><p class="adr">${esc(propre(b.adresse))}</p><ul>${groupes}</ul>
     <p>${txtDetour(b)}${b.etat && Date.now() - b.etat.maj > 864e5 ? `. Donnée d’il y a ${Math.round((Date.now() - b.etat.maj) / 864e5)} j` : ''}</p>
@@ -523,7 +548,13 @@ function lienMaps(r, s) {
 let suivi = null;
 const SUIVI_MS = 180000, GAIN_MIN = 5;
 const positionActuelle = () => new Promise((ok, ko) => navigator.geolocation.getCurrentPosition(p => ok([p.coords.longitude, p.coords.latitude]), () => ko(new Error('position introuvable, autorise la localisation')), { enableHighAccuracy: true, timeout: 20000, maximumAge: 15000 }));
-async function garderEcran() { try { if (suivi && navigator.wakeLock) suivi.ecran = await navigator.wakeLock.request('screen'); } catch { /* refusé en économie d'énergie */ } }
+async function garderEcran() {
+  const s = suivi; if (!s || !navigator.wakeLock) return;
+  try {
+    const v = await navigator.wakeLock.request('screen');
+    if (suivi === s) { if (s.ecran) s.ecran.release().catch(() => {}); s.ecran = v; } else v.release(); // suivi arrêté entre-temps
+  } catch { /* refusé en économie d'énergie */ }
+}
 function panneauSuivi(html, alarme, boutons = []) {
   const d = $('suivi'); d.hidden = false; d.classList.toggle('alarme', !!alarme); d.innerHTML = html;
   const l = document.createElement('div'); l.className = 'liens';
@@ -544,12 +575,11 @@ $('suivre').onclick = async () => {
   if (!navigator.geolocation) return etat('La position n’est pas disponible sur cet appareil.', true);
   suivi = { avant: { lieux: R.lieux, socDepart: R.socDepart } }; $('suivre').hidden = true; $('depart').value = '';
   panneauSuivi('<p>Recherche de ta position…</p>'); garderEcran();
-  suivi.minuteur = setInterval(() => { if (!document.hidden) pointer(); }, SUIVI_MS);
+  veiller();
   pointer();
 };
-document.addEventListener('visibilitychange', () => { if (!document.hidden && suivi) { garderEcran(); pointer(); } });
 async function pointer() {
-  const s = suivi, r = routes[actif]; if (!s || !r || s.occupe) return;
+  const s = suivi, r = routes[actif]; if (!s || !r || s.occupe || document.hidden) return;
   s.occupe = true;
   try {
     const p = await positionActuelle(), pj = M.projeter(r.tr, p), c = conditions(), pr = profil(r), sim = M.simuler(pr, choisies(r), c);
@@ -561,7 +591,11 @@ async function pointer() {
     const [mieux, reste] = await Promise.all([libre, hors ? null : S.trafic(cleTT(), M.restant(r.tr, pj.km))]);
     if (suivi !== s) return;
     const suivant = sim.arrets.find(a => a.borne.km > pj.km + 0.5);
-    const prochain = suivant ? `<p>Prochain arrêt : ${titre(suivant.borne)} dans ${nb(suivant.borne.km - pj.km)} km.</p>` : '';
+    // État relu souvent à l'approche de la borne, rarement quand elle est loin
+    if (suivant) await lireEtat(r, suivant.borne.km - pj.km < 100 ? 240000 : 900000);
+    if (suivi !== s) return;
+    const borne = suivant && r.bornes.find(b => b.id === suivant.borne.id), ferme = borne && borne.etat && borne.etat.enPanne;
+    const prochain = suivant ? `<p>Prochain arrêt : ${titre(suivant.borne)} dans ${nb(suivant.borne.km - pj.km)} km.${txtEtat(borne)}</p>` : '';
     const prendre = [['Prendre ce trajet', () => nouveauTrajet(mieux, p, via, soc)]];
     if (hors) return panneauSuivi(`<p><b>Tu es à ${nb(pj.ecart / 1000, 1)} km du trajet prévu.</b></p><p>Depuis ta position : ${duree(mieux.minutes)} de route jusqu’à l’arrivée.</p>`, true, prendre);
     // Les incidents sont comptés depuis la position : on les remet au kilométrage du trajet.
@@ -572,6 +606,9 @@ async function pointer() {
     if (gain >= GAIN_MIN) {
       if (navigator.vibrate) navigator.vibrate([300, 150, 300]);
       panneauSuivi(`${etatRoute}<p><b>Un autre trajet fait gagner ${duree(gain)}.</b></p>`, true, prendre);
+    } else if (ferme) {
+      if (navigator.vibrate) navigator.vibrate([300, 150, 300]);
+      panneauSuivi(`${prochain}<p><b>Cette station ne fonctionne plus.</b> Recalcule pour en choisir une autre.</p>${etatRoute}`, true, [['Changer de borne', prendre[0][1]]]);
     } else panneauSuivi(etatRoute + (reste.retard >= 10 ? '<p>Aucun autre trajet ne fait gagner plus de 5 min.</p>' : '') + prochain + `<p>Batterie estimée : ${soc} %.</p>`);
   } catch (e) { if (suivi === s) panneauSuivi(`<p>Suivi en attente : ${esc(e.message)}.</p>`); }
   finally { s.occupe = false; }
@@ -651,6 +688,7 @@ $('ordre').onclick = () => { R.inverse = !R.inverse; garder(); afficher(); };
 $('verrouiller').onclick = () => window.Acces.verrouiller();
 $('oublier').onclick = () => { if (confirm('Effacer les trajets, favoris et réglages de cet appareil, et redemander le code ?')) window.Acces.oublier(); };
 
+veiller();
 function demarrer() {
   const recu = lienRecu();
   R = valider(recu || lire(stock().getItem(CLE)));
