@@ -34,3 +34,6 @@ Limites : pas de vent, de péage ni de prévision d'occupation ; pas d'état en 
 
 ## Données et batterie
 Rien ne tourne quand l'application est masquée ou fermée : minuteries arrêtées, pas de GPS continu ni de tâche de fond. Un relevé de l'état des bornes pèse 2 Mo.
+
+## Horaires
+Les horaires des stations viennent de la base nationale (rien n'est noté pour celles ouvertes en permanence). Une station fermée à l'heure du passage n'est pas proposée. Les jours fériés ne sont pas connus.

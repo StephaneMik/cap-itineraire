@@ -142,3 +142,10 @@ test('niveau de départ choisi : la suite est replanifiée, arrêts imposés gar
   assert.ok(M.planAuto(court, [{ ...b[1], impose: true, cible: 30 }, ...b.slice(2, 4)], C).length > 1);
   assert.equal(M.planAuto(pr, [{ ...b[0], impose: true, cible: 20 }], C), null);
 });
+test('horaires : ouverture à une heure donnée et texte', () => {
+  const j = [[420, 1230]], h = [j, j, j, j, j, j, [[540, 720]]];
+  assert.ok(M.ouverte(null, Date.now())); assert.ok(M.ouverte(h, new Date(2026, 11, 29, 10, 30))); assert.ok(!M.ouverte(h, new Date(2026, 11, 29, 22, 36)));
+  assert.ok(M.ouverte(h, new Date(2026, 11, 27, 11, 0))); assert.ok(!M.ouverte(h, new Date(2026, 11, 27, 13, 0)));
+  assert.equal(M.txtHoraires(h), 'lun-sam 7 h à 20 h 30, dim 9 h à 12 h');
+  const m = M.lireStations(require('../bornes-france.json'), ['electra']).find(b => /Mantes-la-Ville/.test(b.nom)); assert.deepEqual(m.horaires, h);
+});

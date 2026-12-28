@@ -338,11 +338,11 @@ function lireBornes(elements, ids) {
    Seuls les points d'au moins kwMin comptent, pour la puissance comme pour les places libres. */
 function lireStations(lignes, ids, kwMin = 0) {
   const res = [];
-  for (const [op, nom, lon, lat, groupes, adresse] of lignes) {
+  for (const [op, nom, lon, lat, groupes, adresse, horaires] of lignes) {
     if (!ids.includes(op)) continue;
     const g = groupes.filter(x => x[0] >= kwMin); if (!g.length) continue;
     const opNom = OPERATEURS.find(o => o.id === op).nom, pdc = g.flatMap(x => x[1].split(' '));
-    res.push({ id: 'n' + groupes[0][1].split(' ')[0], op, opNom, nom: nom || opNom, p: [lon, lat], kw: g[0][0], suppose: false, nb: pdc.length, pdc, adresse: adresse || '',
+    res.push({ id: 'n' + groupes[0][1].split(' ')[0], op, opNom, nom: nom || opNom, p: [lon, lat], kw: g[0][0], suppose: false, nb: pdc.length, pdc, adresse: adresse || '', horaires: horaires || null,
       groupes: groupes.map(x => ({ kw: x[0], pdc: x[1].split(' ') })) });
   }
   return res;
@@ -361,6 +361,19 @@ function lireDirect(csv, voulus) {
   return res;
 }
 /* Résumé d'une station : null si rien n'est publié pour elle. */
+/* horaires : sept listes (lundi d'abord) de [début, fin] en minutes, ou null si ouvert en permanence. t : heure en ms. */
+function ouverte(horaires, t) {
+  if (!horaires) return true;
+  const d = new Date(t), m = d.getHours() * 60 + d.getMinutes();
+  return horaires[(d.getDay() + 6) % 7].some(([a, b]) => m >= a && m < b);
+}
+function txtHoraires(horaires) {
+  const J = ['lun', 'mar', 'mer', 'jeu', 'ven', 'sam', 'dim'], h = m => `${Math.floor(m / 60)} h${m % 60 ? ' ' + String(m % 60).padStart(2, '0') : ''}`;
+  const t = horaires.map(l => l.map(([a, b]) => `${h(a)} à ${h(b)}`).join(' et ') || 'fermé'), r = [];
+  for (let i = 0, j; i < 7; i = j) { j = i + 1; while (j < 7 && t[j] === t[i]) j++; r.push(`${i === 0 && j === 7 ? 'tous les jours' : J[i] + (j - i > 1 ? '-' + J[j - 1] : '')} ${t[i]}`); }
+  return r.join(', ');
+}
+
 /* Un point « libre » ou « occupé » sans nouvelle depuis 7 jours est compté sans info. */
 function etatStation(b, direct, maintenant = Date.now()) {
   const l = (b.pdc || []).map(id => direct.get(id)).filter(x => x && (x.etat === 'hors_service' || maintenant - x.t < 7 * 864e5));
@@ -374,7 +387,7 @@ function etatStation(b, direct, maintenant = Date.now()) {
   return r;
 }
 
-root.Moteur = { ligne, horsTrace, restant, socAu, definir, TARIFS, TARIFS_DATE, couleur, VEHICULES, TYPES, OPERATEURS, ARRET_FIXE, distance, consommation, typeRoute, lireTrajet, echantillon,
+root.Moteur = { ouverte, txtHoraires, ligne, horsTrace, restant, socAu, definir, TARIFS, TARIFS_DATE, couleur, VEHICULES, TYPES, OPERATEURS, ARRET_FIXE, distance, consommation, typeRoute, lireTrajet, echantillon,
   pointAu, indiceAu, interp, profil, projeter, tempsCharge, besoin, simuler, planAuto, kilowatts, lireBornes, lireStations, lireDirect, etatStation };
 if (typeof module !== 'undefined') module.exports = root.Moteur;
 })(typeof window !== 'undefined' ? window : globalThis);

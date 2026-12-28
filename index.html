@@ -31,7 +31,7 @@
     </div>
     <details id="trajets"><summary>Mes trajets</summary><div id="listeTrajets"></div></details>
     <div id="lieux"></div>
-    <label class="voiture">Départ prévu <input id="depart" type="datetime-local"></label>
+    <div class="quand" id="quand"><label>Partir <select id="jour"></select></label><input id="date" type="date" aria-label="Date de départ" hidden><label id="aHeure" hidden>à <select id="heureDep" aria-label="Heure de départ"></select></label></div>
     <div class="ligne"><button type="button" id="ajout-etape">+ Étape</button><button type="button" id="inverser">Inverser</button><button type="button" id="position">Partir d’ici</button></div>
     <button id="calculer" class="principal">Calculer l’itinéraire</button>
     <p id="etat" role="status" hidden></p>

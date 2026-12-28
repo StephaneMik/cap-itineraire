@@ -158,7 +158,7 @@ function dessinerReseaux() {
 }
 $('form').addEventListener('change', e => {
   const id = e.target.id;
-  if (id.startsWith('lieu') || id.startsWith('mes') || id === 'depart' || id === 'cleTomtom') return;
+  if (id.startsWith('lieu') || id.startsWith('mes') || id === 'cleTomtom') return;
   if (id === 'vehicule') return changerVoiture(e.target.value);
   const borner = (el, d) => { const v = el.value === '' || isNaN(+el.value) ? d : Math.min(+el.max, Math.max(+el.min, +el.value)); el.value = v; return v; };
   if (id.startsWith('v-')) { const t = id.slice(2); R.vitesses[t] = borner(e.target, R.vitesses[t]); }
@@ -204,7 +204,37 @@ let replie = false;
 /* ---- Circulation ---- */
 const CLE_TT = 'itineraire-tomtom';
 const cleTT = () => stock().getItem(CLE_TT) || '';
-const departPrevu = () => { const t = Date.parse($('depart').value); return t > Date.now() + 300000 ? t : null; }; // null = maintenant
+/* Départ : jour dans une liste, puis heure par quart d'heure */
+const QUART = 15;
+function jourChoisi() { // minuit du jour choisi, ou null pour « Maintenant »
+  const v = $('jour').value; if (!v) return null;
+  if (v === 'autre') { const [a, m, j] = $('date').value.split('-').map(Number); return j ? new Date(a, m - 1, j) : null; }
+  const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + +v);
+}
+function departPrevu() { // null = maintenant
+  const j = jourChoisi(); if (!j) return null;
+  const m = +$('heureDep').value, t = new Date(j.getFullYear(), j.getMonth(), j.getDate(), Math.floor(m / 60), m % 60).getTime();
+  return t > Date.now() + 60000 ? t : null;
+}
+function dessinerJours() {
+  const d = new Date(), o = [['', 'Maintenant'], ['0', 'Aujourd’hui'], ['1', 'Demain']];
+  for (let i = 2; i < 7; i++) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate() + i).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }); o.push([String(i), x[0].toUpperCase() + x.slice(1)]); }
+  o.push(['autre', 'Autre date…']);
+  $('jour').innerHTML = o.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
+  $('date').min = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  dessinerHeures();
+}
+function dessinerHeures() {
+  const v = $('jour').value, j = jourChoisi(), avant = $('heureDep').value, d = new Date();
+  $('date').hidden = v !== 'autre'; $('aHeure').hidden = !j;
+  if (!j) return;
+  // Aujourd'hui : seulement les heures à venir
+  const debut = j.toDateString() === d.toDateString() ? Math.ceil((d.getHours() * 60 + d.getMinutes() + 2) / QUART) * QUART : 0;
+  let h = ''; for (let m = debut; m < 1440; m += QUART) h += `<option value="${m}">${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}</option>`;
+  if (!h) { $('jour').value = '1'; return dessinerHeures(); } // plus de créneau aujourd'hui
+  $('heureDep').innerHTML = h;
+  $('heureDep').value = avant && +avant >= debut ? avant : String(Math.max(debut, 540));
+}
 let soucisTrafic = '';
 async function lireTrafic(r) {
   if (!cleTT()) return;
@@ -218,7 +248,21 @@ async function relireTrafic() {
   await Promise.all(routes.map(lireTrafic));
   if (actif >= 0) { dessinerIncidents(); afficher(); }
 }
-$('depart').onchange = e => { e.stopPropagation(); relireTrafic(); if (actif >= 0) afficher(); };
+let attenteDepart;
+$('quand').onchange = e => {
+  e.stopPropagation(); if (e.target.id !== 'heureDep') dessinerHeures(); clearTimeout(attenteDepart);
+  attenteDepart = setTimeout(async () => { // le jour et l'heure se choisissent l'un après l'autre
+    if (actif < 0 || $('auto').disabled) return;
+    const moi = jeton; afficher(); await relireTrafic(); if (moi !== jeton || actif < 0) return;
+    // Les stations ouvertes dépendent de l'heure : on repropose, sauf si des arrêts ont été réglés à la main.
+    if ([...choix.values()].every(v => v.cible == null && v.min == null && !v.voulu)) proposer(); else afficher();
+  }, 800);
+};
+function txtDepart() {
+  const t = departPrevu(); if (!t) return 'maintenant';
+  const d = new Date(t), jour = x => new Date(x).setHours(0, 0, 0, 0), n = Math.round((jour(t) - jour(Date.now())) / 864e5);
+  return `${n === 0 ? 'aujourd’hui' : (n === 1 ? 'demain, ' : 'le ') + d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })} à <b>${heure(t)}</b>`;
+}
 $('testerCle').onclick = async () => {
   const k = $('cleTomtom').value.trim(); if (!k) { stock().removeItem(CLE_TT); return etat('Clé retirée : la circulation n’est plus prise en compte.'); }
   etat('Test de la clé…');
@@ -325,14 +369,16 @@ function camembert(e) {
 }
 function txtEtat(b) {
   const e = b.etat;
-  if (!e) return `<small class="dispo">${camembert(null)}<span>état non communiqué</span></small>`;
+  const h = (b.indispo === 'ferme' ? `<small class="rouge"><b>Fermée à ton passage, vers ${heure(b.passage)}</b></small>` : '') + (b.horaires ? `<small>Ouverte ${M.txtHoraires(b.horaires)}</small>` : '');
+  if (!e) return `<small class="dispo">${camembert(null)}<span>état non communiqué</span></small>${h}`;
   const j = (Date.now() - e.maj) / 864e5, vieux = j > 1 ? ` (donnée d’il y a ${Math.round(j)} j)` : `, depuis ${heure(e.maj)}`;
-  if (e.enPanne) return `<small class="dispo rouge">${camembert(e)}<span>aucun point en service (panne ou parking fermé)${vieux}</span></small>`;
+  if (e.enPanne && !M.ouverte(b.horaires, Date.now())) return `<small class="dispo">${camembert(null)}<span>fermée en ce moment</span></small>${h}`;
+  if (e.enPanne) return `<small class="dispo rouge">${camembert(e)}<span>aucun point en service (panne ou parking fermé)${vieux}</span></small>${h}`;
   const l = [];
   if (e.libres || e.occupes) l.push(`${e.libres} libre${e.libres > 1 ? 's' : ''} sur ${e.total}`);
   if (e.hs) l.push(`${e.hs} HS`);
   if (e.inconnus) l.push(`${e.inconnus} sans info`);
-  return `<small class="dispo ${e.libres ? 'vert' : 'orange'}">${camembert(e)}<span>${l.join(', ')}${j > 1 ? vieux : ''}</span></small>`;
+  return `<small class="dispo ${e.libres ? 'vert' : 'orange'}">${camembert(e)}<span>${b.passage - Date.now() > LOIN ? 'en ce moment : ' : ''}${l.join(', ')}${j > 1 ? vieux : ''}</span></small>${h}`;
 }
 async function actualiser(age) {
   const r = routes[actif]; if (!r || !r.bornes || !r.bornes.length) return;
@@ -361,18 +407,31 @@ document.addEventListener('visibilitychange', () => {
   if (suivi) { garderEcran(); pointer(); } else actualiser(RELEVE_MS - 60000);
 });
 
+/* Heure de passage à chaque station, et ce qui empêche d'y charger : 'ferme', 'panne' ou ''.
+   L'état lu maintenant ne dit rien d'un passage dans plus de 3 h, sauf une panne déjà ancienne. */
+const LOIN = 3 * 36e5;
+const attentes = (pr, arrets, km) => arrets.filter(a => a.borne.km < km).reduce((m, a) => m + a.minutes + M.ARRET_FIXE + (a.borne.detourMin || 0), 0) * 60000;
+const depuisDepart = (pr, arrets, km) => M.interp(pr.km, pr.heures, km) * 36e5 + attentes(pr, arrets, km);
+function annoter(r, pr) {
+  const arrets = M.simuler(pr, choisies(r), conditions()).arrets, t0 = (suivi && suivi.origine) || departPrevu() || Date.now();
+  r.bornes.forEach(b => {
+    const t = b.passage = t0 + depuisDepart(pr, arrets, b.km) + (b.detourMin || 0) * 30000;
+    const ferme = !M.ouverte(b.horaires, t) || !M.ouverte(b.horaires, t + 15 * 60000);
+    const panne = b.etat && b.etat.enPanne && M.ouverte(b.horaires, Date.now()) && (t - Date.now() < LOIN || Date.now() - b.etat.maj > 864e5);
+    b.indispo = ferme ? 'ferme' : panne ? 'panne' : '';
+  });
+}
 function candidates(r, pr) {
-  // L'état lu maintenant ne dit rien d'un passage dans plus de 3 h : un parking fermé ce soir sera rouvert demain.
-  const dans = b => ((departPrevu() || Date.now()) - Date.now()) / 36e5 + M.interp(pr.km, pr.heures, b.km);
-  const ecartee = b => b.etat && b.etat.enPanne && (dans(b) < 3 || Date.now() - b.etat.maj > 864e5);
-  // Stations en panne écartées. Réseau d'appoint, station pleine atteinte dans les 2 h ou points HS : retenus seulement si le gain dépasse le malus.
-  return visibles(r).filter(b => b.kw >= R.kwMin && !ecartee(b)).map(b => ({ ...b,
-    malus: (R.appoint.includes(b.op) ? MALUS : 0) + (b.etat && b.etat.occupes && !b.etat.libres && dans(b) < 2 ? MALUS : 0) + (b.etat ? 10 * b.etat.hs / b.etat.total : 0) }));
+  const dans = b => (b.passage - Date.now()) / 36e5;
+  // Stations fermées ou en panne écartées. Réseau d'appoint, station pleine atteinte dans les 2 h ou points HS : retenus seulement si le gain dépasse le malus.
+  return visibles(r).filter(b => b.kw >= R.kwMin && !b.indispo).map(b => ({ ...b,
+    malus: (R.appoint.includes(b.op) ? MALUS : 0) + (b.etat && b.etat.occupes && !b.etat.libres && dans(b) < 2 ? MALUS : 0) + (b.etat && !(b.etat.enPanne && !M.ouverte(b.horaires, Date.now())) ? 10 * b.etat.hs / b.etat.total : 0) }));
 }
 /* Un niveau a été changé à l'arrêt `id` : les arrêts jusqu'à lui restent, ainsi que ceux cochés à la main ; la suite est replanifiée.
    Charger plus, c'est vouloir s'arrêter moins : un arrêt de plus doit faire gagner au moins 15 min. */
 function replanifier(id) {
   const r = routes[actif], pr = profil(r), km = r.bornes.find(b => b.id === id).km, avant = choisies(r);
+  annoter(r, pr);
   const garde = avant.filter(b => b.km <= km || b.voulu), ids = new Set(garde.map(b => b.id));
   const plan = M.planAuto(pr, [...garde.map(b => ({ ...b, impose: true })), ...candidates(r, pr).filter(b => b.km > km && !ids.has(b.id)).map(b => ({ ...b, ...choix.get(b.id) }))], { ...conditions(), malusArret: MALUS });
   if (!plan) { afficher(); return etat('Avec ce niveau, aucune suite d’arrêts ne convient : les arrêts n’ont pas été changés.', true); }
@@ -384,9 +443,16 @@ function replanifier(id) {
   etat([moins.length && `Arrêt${moins.length > 1 ? 's' : ''} retiré${moins.length > 1 ? 's' : ''} : ${noms(moins)}.`, plus.length && `Ajouté${plus.length > 1 ? 's' : ''} : ${noms(plus)}.`].filter(Boolean).join(' ') || bilan);
 }
 function proposer(souci) {
-  const r = routes[actif], pr = profil(r), plan = M.planAuto(pr, candidates(r, pr), conditions());
+  const r = routes[actif], pr = profil(r), exclus = new Set(); let plan;
   choix.clear();
-  if (plan) plan.forEach(b => choix.set(b.id, AUTO()));
+  // Les recharges décalent les passages : si une station retenue se révèle fermée à l'heure réelle, on recommence sans elle.
+  for (let i = 0; i < 6; i++) {
+    choix.clear(); annoter(r, pr);
+    plan = M.planAuto(pr, candidates(r, pr).filter(b => !exclus.has(b.id)), conditions()); if (!plan) break;
+    plan.forEach(b => choix.set(b.id, AUTO())); annoter(r, pr);
+    const f = r.bornes.filter(b => choix.has(b.id) && b.indispo); if (!f.length) break;
+    f.forEach(b => exclus.add(b.id));
+  }
   afficher();
   if (!plan) etat('Aucun enchaînement de bornes ne permet ce trajet avec ces réglages. Ajoute un opérateur, élargis la distance ou augmente la recharge maximale.', true);
   else etat(souci || '', true);
@@ -435,10 +501,11 @@ function fiche(b, bouton) {
   const groupes = (b.groupes || [{ kw: b.kw, pdc: [] }]).map(g => {
     const e = direct && direct.points && g.pdc.length ? M.etatStation(g, direct.points) : null, n = g.pdc.length || b.nb;
     const dispo = !e ? (n ? `${n} point${n > 1 ? 's' : ''}, état non communiqué` : 'état non communiqué')
-      : e.enPanne ? '<span class="rouge">panne ou parking fermé</span>' : `<b>${e.libres} libre${e.libres > 1 ? 's' : ''}</b> sur ${e.total}${e.hs ? `, ${e.hs} HS` : ''}${e.inconnus ? `, ${e.inconnus} sans info` : ''}`;
-    return `<li>${camembert(e)} ${puce(g.kw)} ${dispo}</li>`;
+      : e.enPanne ? (M.ouverte(b.horaires, Date.now()) ? '<span class="rouge">panne ou parking fermé</span>' : 'fermée en ce moment') : `<b>${e.libres} libre${e.libres > 1 ? 's' : ''}</b> sur ${e.total}${e.hs ? `, ${e.hs} HS` : ''}${e.inconnus ? `, ${e.inconnus} sans info` : ''}`;
+    return `<li>${camembert(e && e.enPanne && !M.ouverte(b.horaires, Date.now()) ? null : e)} ${puce(g.kw)} ${dispo}</li>`;
   }).join('');
   d.innerHTML = `<h3>${logo(b)}<span>${titre(b)}</span></h3><p class="adr">${esc(propre(b.adresse))}</p><ul>${groupes}</ul>
+    ${b.indispo === 'ferme' ? `<p class="rouge"><b>Fermée à ton passage, vers ${heure(b.passage)}</b></p>` : ''}${b.horaires ? `<p>Ouverte ${M.txtHoraires(b.horaires)}</p>` : ''}
     <p>${txtDetour(b)}${b.etat && Date.now() - b.etat.maj > 864e5 ? `. Donnée d’il y a ${Math.round((Date.now() - b.etat.maj) / 864e5)} j` : ''}</p>
     <p><b>Sans abonnement :</b> ${esc(M.TARIFS[b.op])}<br><span class="note">Repère pour ce réseau, ${M.TARIFS_DATE}. Le prix de la station peut différer.</span></p>`;
   if (!entiere(b.adresse)) adresse(b).then(a => { d.querySelector('.adr').textContent = a; });
@@ -465,7 +532,8 @@ function liens(li, p, texte) { // texte : adresse à coller dans l'appli Xpeng
 
 function afficher() {
   const r = routes[actif]; if (!r) return;
-  const c = conditions(), pr = profil(r), s = M.simuler(pr, choisies(r), c), conso = pr.energie[pr.energie.length - 1];
+  const c = conditions(), pr = profil(r); annoter(r, pr);
+  const s = M.simuler(pr, choisies(r), c), conso = pr.energie[pr.energie.length - 1];
   $('variantes').hidden = routes.length < 2; $('variantes').replaceChildren(...routes.map((x, i) => {
     const p = profil(x), b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-pressed', i === actif);
     const infos = [x.sansPeage && 'sans péage', `${nb(p.energie[p.energie.length - 1] / p.total * 100, 1)} kWh/100`, x.trafic && txtRetard(x.trafic.retard)].filter(Boolean).join(', ');
@@ -476,15 +544,15 @@ function afficher() {
   const chiffre = (v, l) => `<div><b>${v}</b><span>${l}</span></div>`;
   $('synthese').innerHTML = `<div class="chiffres">${chiffre(duree(s.minutes), 'durée totale')}${chiffre(nb(pr.total + s.kmDetour) + ' km', 'distance')}${chiffre(nb(conso / pr.total * 100, 1), 'kWh/100 km')}
     ${chiffre(duree(s.charge), `de recharge, ${s.arrets.length} arrêt${s.arrets.length > 1 ? 's' : ''}`)}${chiffre(s.detour < 1 ? 'aucun' : duree(s.detour), 'de détour')}${chiffre(s.socFinal < 0 ? '0 %' : nb(s.socFinal) + ' %', 'à l’arrivée')}</div>
-    <p>Départ ${departPrevu() ? 'le ' + new Date(departPrevu()).toLocaleString('fr-FR', { weekday: 'long', hour: '2-digit', minute: '2-digit' }) : 'maintenant'}, arrivée vers <b>${heure((departPrevu() || Date.now()) + s.minutes * 60000)}</b>.</p>
-    <p>${r.trafic ? txtRetard(r.trafic.retard) + (departPrevu() ? ' prévus d’après les habitudes' : `, relevé à ${heure(r.trafic.lu)}`) : cleTT() ? (soucisTrafic ? 'Circulation non prise en compte : ' + esc(soucisTrafic) : 'Lecture de la circulation…') : 'Circulation non prise en compte : ajoute ta clé dans « Circulation ».'}</p>
+    <p>Départ ${txtDepart()}, arrivée vers <b>${heure((departPrevu() || Date.now()) + s.minutes * 60000)}</b>.</p>
+    <p>${r.trafic ? (departPrevu() ? 'Prévision d’après les habitudes : ' + txtRetard(r.trafic.retard) + '.' : txtRetard(r.trafic.retard)[0].toUpperCase() + txtRetard(r.trafic.retard).slice(1) + `, relevé à ${heure(r.trafic.lu)}.`) : cleTT() ? (soucisTrafic ? 'Circulation non prise en compte : ' + esc(soucisTrafic) : 'Lecture de la circulation…') : 'Circulation non prise en compte : ajoute ta clé dans « Circulation ».'}</p>
     ${r.trafic && r.trafic.incidents.length ? `<ul>${[...r.trafic.incidents].sort((a, b) => b.min - a.min).slice(0, 5).sort((a, b) => a.km0 - b.km0).map(x => `<li>${esc(txtIncident(x))}</li>`).join('')}</ul>` : ''}
     <p class="note">${parts}${r.relief ? `, ${nb(pr.montee)} m de montée` : ''}.</p>`;
-  const fail = s.arrets.find(a => a.bas), panne = s.arrets.find(a => a.borne.etat && a.borne.etat.enPanne);
+  const fail = s.arrets.find(a => a.bas), panne = s.arrets.find(a => a.borne.indispo);
   if (!s.ok) $('synthese').innerHTML += `<p class="alerte">${fail ? `Batterie trop basse en arrivant à ${titre(fail.borne)} (${fail.arrivee < 0 ? 'panne avant la borne' : nb(fail.arrivee) + ' %'}).`
     : s.socFinal < 0 ? 'Panne avant l’arrivée.' : `Arrivée à ${nb(s.socFinal)} %, sous les ${R.socArrivee} % demandés.`} Ajoute un arrêt ou recharge davantage.</p>`;
 
-  if (panne) $('synthese').innerHTML += `<p class="alerte">${titre(panne.borne)} est signalée hors service. Choisis une autre borne ou touche « Proposer les arrêts ».</p>`;
+  if (panne) $('synthese').innerHTML += `<p class="alerte">${titre(panne.borne)} ${panne.borne.indispo === 'ferme' ? `sera fermée à ton passage, vers ${heure(panne.borne.passage)}` : 'est signalée hors service'}. Choisis une autre borne ou touche « Proposer les arrêts ».</p>`;
 
   const ol = document.createElement('ol'), pct = x => Math.max(0, Math.min(100, x));
   const li = h => { const e = document.createElement('li'); e.innerHTML = h; ol.append(e); return e; };
@@ -539,7 +607,7 @@ function afficherBornes(r, pr, c) {
       carte.setView(ll(b.p), Math.max(12, carte.getZoom()), { animate: false }); marqueurs.get(b.id).openPopup();
     };
     $('bornes').append(l);
-    const m = L.marker(ll(b.p), { icon: L.divIcon({ className: `st ${M.couleur(b.kw)}${on ? ' on' : ''}${b.etat && b.etat.enPanne ? ' hs' : ''}`, iconSize: [34, 44], iconAnchor: [17, 17], popupAnchor: [0, -16], tooltipAnchor: [20, 0],
+    const m = L.marker(ll(b.p), { icon: L.divIcon({ className: `st ${M.couleur(b.kw)}${on ? ' on' : ''}${b.indispo ? ' hs' : ''}`, iconSize: [34, 44], iconAnchor: [17, 17], popupAnchor: [0, -16], tooltipAnchor: [20, 0],
       html: `<i>${logo(b)}</i><b>${nb(b.kw)}</b>` }), zIndexOffset: on ? 500 : 0, riseOnHover: true, alt: `${b.opNom} ${b.nom}, ${b.kw} kW` }).addTo(calqueBornes);
     marqueurs.set(b.id, m);
     // Sur écran tactile, seule la fiche ouverte au toucher sert.
@@ -615,7 +683,7 @@ $('suivre').onclick = async () => {
   if (!cleTT()) { $('circulation').open = true; $('cleTomtom').focus(); return etat('Le suivi a besoin de la circulation : ajoute d’abord ta clé TomTom.', true); }
   if (!navigator.geolocation) return etat('La position n’est pas disponible sur cet appareil.', true);
   if (!routes[actif]) return;
-  suivi = { avant: { lieux: R.lieux, socDepart: R.socDepart } }; $('suivre').hidden = true; $('depart').value = '';
+  suivi = { avant: { lieux: R.lieux, socDepart: R.socDepart } }; $('suivre').hidden = true; dessinerJours();
   panneauSuivi('<p>Recherche de ta position…</p>'); garderEcran();
   veiller(); noterSuivi();
   pointer();
@@ -639,7 +707,8 @@ async function pointer() {
     // État relu souvent à l'approche de la borne, rarement quand elle est loin
     if (suivant) await lireEtat(r, suivant.borne.km - pj.km < 100 ? 240000 : 900000);
     if (suivi !== s) return;
-    const borne = suivant && r.bornes.find(b => b.id === suivant.borne.id), ferme = borne && borne.etat && borne.etat.enPanne;
+    s.origine = Date.now() - depuisDepart(pr, sim.arrets, pj.km); annoter(r, profil(r));
+    const borne = suivant && r.bornes.find(b => b.id === suivant.borne.id), ferme = borne && borne.indispo;
     const prochain = suivant ? `<p>Prochain arrêt : ${titre(suivant.borne)} dans ${nb(suivant.borne.km - pj.km)} km.${txtEtat(borne)}</p>` : '';
     const prendre = [['Prendre ce trajet', () => nouveauTrajet(mieux, p, via, soc)]];
     if (hors) return panneauSuivi(`<p><b>Tu es à ${nb(pj.ecart / 1000, 1)} km du trajet prévu.</b></p><p>Depuis ta position : ${duree(mieux.minutes)} de route jusqu’à l’arrivée.</p>`, true, prendre);
@@ -653,7 +722,7 @@ async function pointer() {
       panneauSuivi(`${etatRoute}<p><b>Un autre trajet fait gagner ${duree(gain)}.</b></p>`, true, prendre);
     } else if (ferme) {
       if (navigator.vibrate) navigator.vibrate([300, 150, 300]);
-      panneauSuivi(`${prochain}<p><b>Cette station ne fonctionne plus.</b> Recalcule pour en choisir une autre.</p>${etatRoute}`, true, [['Changer de borne', prendre[0][1]]]);
+      panneauSuivi(`${prochain}<p><b>${ferme === 'ferme' ? 'Cette station sera fermée à ton passage.' : 'Cette station ne fonctionne plus.'}</b> Recalcule pour en choisir une autre.</p>${etatRoute}`, true, [['Changer de borne', prendre[0][1]]]);
     } else panneauSuivi(etatRoute + (reste.retard >= 10 ? '<p>Aucun autre trajet ne fait gagner plus de 5 min.</p>' : '') + prochain + `<p>Batterie estimée : ${soc} %.</p>`);
   } catch (e) { if (suivi === s) panneauSuivi(`<p>Suivi en attente : ${esc(e.message)}.</p>`); }
   finally { s.occupe = false; }
@@ -738,7 +807,7 @@ function demarrer() {
   const recu = lienRecu();
   R = valider(recu || lire(stock().getItem(CLE)));
   if (!recu) R.vehicule = 'my25'; // toujours mon G6 à l'ouverture
-  remplir(); dessinerTrajets(); $('cleTomtom').value = cleTT();
+  dessinerJours(); remplir(); dessinerTrajets(); $('cleTomtom').value = cleTT();
   $('etatAcces').textContent = window.Acces.confiance() ? 'Cet appareil est de confiance : le code n’est pas redemandé. « Verrouiller » le redemandera, sans effacer tes trajets.' : 'Accès ponctuel : rien ne sera gardé ici après la fermeture de l’onglet.';
   if (window.Acces.confiance() && navigator.storage && navigator.storage.persist) navigator.storage.persist(); // évite l'effacement automatique
   if (recu && R.lieux.every(Boolean)) { garder(); calculer(); } else proposerReprise();
