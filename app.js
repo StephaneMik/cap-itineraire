@@ -94,7 +94,13 @@ const choix = new Map(); // id de borne -> { cible, min } en % (null = automatiq
 const AUTO = () => ({ cible: null, min: null }), MALUS = 15;
 let direct = null; // { lu, points } : état des bornes, ou { erreur: true }
 
-function etat(txt, err) { $('etat').hidden = !txt; $('etat').textContent = txt || ''; $('etat').classList.toggle('err', !!err); }
+/* Message en bas de l'écran : il s'efface après 8 s, sauf une erreur ou un calcul en cours. Un toucher le ferme. */
+let effacer;
+function etat(txt, err) {
+  clearTimeout(effacer); $('etat').hidden = !txt; $('etat').textContent = txt || ''; $('etat').classList.toggle('err', !!err);
+  if (txt && !err && !/…|sur \d+$/.test(txt)) effacer = setTimeout(() => etat(''), 8000);
+}
+$('etat').onclick = () => etat('');
 
 /* ---- Formulaire ---- */
 function dessinerLieux() {
@@ -674,9 +680,18 @@ async function garderEcran() {
     if (suivi === s) { if (s.ecran) s.ecran.release().catch(() => {}); s.ecran = v; } else v.release(); // suivi arrêté entre-temps
   } catch { /* refusé en économie d'énergie */ }
 }
-function panneauSuivi(html, alarme, boutons = []) {
+function prochaineCible() { // prochaine borne, étape ou arrivée après la position connue
+  const r = routes[actif]; if (!suivi || !r) return null;
+  const ici = suivi.km || 0, fin = R.lieux[R.lieux.length - 1];
+  return [...R.lieux.slice(1, -1).filter(Boolean).map(l => ({ nom: l.nom, p: l.p, km: M.projeter(r.tr, l.p).km })), ...choisies(r).map(b => ({ nom: b.nom, p: b.p, km: b.km }))]
+    .filter(x => x.km > ici + 0.5).sort((a, b) => a.km - b.km)[0] || fin;
+}
+function panneauSuivi(html, alarme, boutons = [], guider = true) {
   const d = $('suivi'); d.hidden = false; d.classList.toggle('alarme', !!alarme); d.innerHTML = html;
-  if (alarme) fermerPlein(); // l'alerte s'affiche dans le panneau
+  // Le guidage se fait dans Waze ou Google Maps, jusqu'au prochain arrêt.
+  const g = guider && prochaineCible();
+  if (g) d.insertAdjacentHTML('beforeend', `<div class="guidage"><p>Te guider vers <b>${esc(g.nom)}</b> :</p><div class="liens"><a class="bouton" target="_blank" rel="noopener" href="${lienWaze(g.p)}">Waze</a><a class="bouton" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&travelmode=driving&dir_action=navigate&destination=${g.p[1]},${g.p[0]}">Google Maps</a></div><p class="note">Reviens ici de temps en temps : circulation et bornes sont relues à chaque retour.</p></div>`);
+  if (alarme) { fermerPlein(); requestAnimationFrame(() => d.scrollIntoView({ block: 'start' })); } // l'alerte doit se voir
   const l = document.createElement('div'); l.className = 'liens';
   [...boutons, ['Arrêter le suivi', arreterSuivi]].forEach(([t, f], i) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; if (boutons.length && !i) b.className = 'principal'; b.onclick = f; l.append(b); });
   d.append(l);
@@ -716,11 +731,11 @@ function arreterSuivi() {
   }
 }
 $('suivre').onclick = async () => {
-  if (!cleTT()) { $('circulation').open = true; $('cleTomtom').focus(); return etat('Le suivi a besoin de la circulation : ajoute d’abord ta clé TomTom.', true); }
+  if (!cleTT()) { $('circulation').open = true; $('cleTomtom').focus(); return etat('La surveillance a besoin de la circulation : ajoute d’abord ta clé TomTom. Pour le guidage seul, touche « Waze » sous un arrêt.', true); }
   if (!navigator.geolocation) return etat('La position n’est pas disponible sur cet appareil.', true);
   if (!routes[actif]) return;
   suivi = { avant: { lieux: R.lieux, socDepart: R.socDepart } }; $('suivre').hidden = true; dessinerJours();
-  panneauSuivi('<p>Recherche de ta position…</p>'); garderEcran();
+  panneauSuivi('<p>Recherche de ta position…</p>'); $('suivi').scrollIntoView({ block: 'start' }); garderEcran();
   veiller(); noterSuivi();
   pointer();
 };
@@ -759,7 +774,7 @@ async function pointer() {
       panneauSuivi(`${etatRoute}<p><b>Un autre trajet fait gagner ${duree(gain)}.</b></p>`, true, prendre);
     } else if (ferme) {
       if (navigator.vibrate) navigator.vibrate([300, 150, 300]);
-      panneauSuivi(`${prochain}<p><b>${ferme === 'ferme' ? 'Cette station sera fermée à ton passage.' : 'Cette station ne fonctionne plus.'}</b> Recalcule pour en choisir une autre.</p>${etatRoute}`, true, [['Changer de borne', prendre[0][1]]]);
+      panneauSuivi(`${prochain}<p><b>${ferme === 'ferme' ? 'Cette station sera fermée à ton passage.' : 'Cette station ne fonctionne plus.'}</b> Recalcule pour en choisir une autre.</p>${etatRoute}`, true, [['Changer de borne', prendre[0][1]]], false);
     } else panneauSuivi(etatRoute + (reste.retard >= 10 ? '<p>Aucun autre trajet ne fait gagner plus de 5 min.</p>' : '') + prochain + `<p>Batterie estimée : ${soc} %.</p>`);
   } catch (e) { if (suivi === s) panneauSuivi(`<p>Suivi en attente : ${esc(e.message)}.</p>`); }
   finally { s.occupe = false; }
@@ -774,9 +789,9 @@ async function nouveauTrajet(mieux, p, via, soc) {
     const l = M.ligne(mieux.pts), brut = await S.parTrace(mieux.pts) || (await S.itineraires([p, M.pointAu(l, l.km[l.km.length - 1] / 2), mieux.pts[mieux.pts.length - 1]]))[0];
     if (moi !== jeton || suivi !== s) return;
     R.lieux = [{ nom: 'Ma position', p }, ...via, R.lieux[R.lieux.length - 1]]; R.socDepart = niveau;
-    routes = [versRoute(brut, { enRoute: true })]; choix.clear(); await lireTrafic(routes[0]); dessinerLieux(); $('socDepart').value = Math.round(niveau);
+    routes = [versRoute(brut, { enRoute: true })]; s.km = 0; choix.clear(); await lireTrafic(routes[0]); dessinerLieux(); $('socDepart').value = Math.round(niveau);
     await ouvrir(0);
-    if (suivi === s) panneauSuivi('<p><b>Nouveau trajet prêt</b>, recharges recalculées. Relance Waze ou Google Maps vers le prochain arrêt.</p>');
+    if (suivi === s) panneauSuivi('<p><b>Nouveau trajet prêt</b>, recharges recalculées. Relance le guidage ci-dessous.</p>');
   } catch { if (suivi === s) panneauSuivi('<p>Le nouveau trajet n’a pas pu être calculé. L’ancien reste affiché.</p>', true); }
   finally { s.occupe = false; }
 }
