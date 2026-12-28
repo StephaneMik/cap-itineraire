@@ -96,3 +96,6 @@ body.verrouille { display: grid; grid-template-columns: 1fr; place-items: center
 @media (max-width: 860px) { .carte-pleine .ouverte .leaflet-control-container .leaflet-top { display: block; } }
 
 .guidage { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; } .guidage .bouton { background: var(--p); border-color: var(--p); color: #fff; font-weight: 600; }
+
+.quand .case { margin-top: 0; flex: none; } #blocRetourEtapes { margin: 0 0 8px; }
+@media (max-width: 860px) { #panneau { padding-bottom: 110px; } }

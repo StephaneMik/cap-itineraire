@@ -149,3 +149,18 @@ test('horaires : ouverture à une heure donnée et texte', () => {
   assert.equal(M.txtHoraires(h), 'lun-sam 7 h à 20 h 30, dim 9 h à 12 h');
   const m = M.lireStations(require('../bornes-france.json'), ['electra']).find(b => /Mantes-la-Ville/.test(b.nom)); assert.deepEqual(m.horaires, h);
 });
+test('aller-retour : deux passages, étapes dans l’ordre', () => {
+  const a = ligne(150), n = a.pts.length, L = a.km.at(-1), tr = { pts: [...a.pts, ...a.pts.slice(0, -1).reverse()], km: [...a.km, ...a.km.slice(0, -1).reverse().map(k => 2 * L - k)], types: [...a.types, ...a.types.slice(1)] };
+  const p = M.pointAu(a, 50), l = M.passages(tr, p, 1000);
+  assert.equal(l.length, 2); entre(l[0].km, 49, 51); entre(l[1].km, 2 * L - 51, 2 * L - 49);
+  assert.equal(M.passages(tr, M.pointAu(a, L - 5), 1000).length, 1); assert.equal(M.passages(tr, [p[0] + 1, p[1]], 1000).length, 0);
+  const e = M.placer(tr, [p, a.pts[n - 1], p]); entre(e[0], 49, 51); entre(e[1], L - 1, L + 1); entre(e[2], 2 * L - 51, 2 * L - 49);
+});
+test('pas d’arrêt pour une recharge insignifiante', () => {
+  const pr = M.profil(ligne(420), null, C), seul = M.simuler(pr, [], C).socFinal, c = { ...C, socArrivee: 15 };
+  const b = [100, 200, 300, 380].map(km => ({ id: km, km, kw: 300, detourKm: 0, detourMin: 1 })), plan = M.planAuto(pr, b, c), s = M.simuler(pr, plan, c);
+  assert.ok(seul < 15 && plan.length && s.ok); assert.ok(s.arrets.every(a => a.depart - a.arrivee >= 4.9));
+  const cc = { ...C, socArrivee: 0, socDepart: 90 }, court = M.profil(ligne(100), null, C), f = M.simuler(court, [], cc).socFinal;
+  const juste = { ...cc, socArrivee: f + 0.2 }, q = M.planAuto(court, [{ id: 1, km: 50, kw: 300, detourKm: 0, detourMin: 1 }], juste);
+  assert.equal(q.length, 1); const x = M.simuler(court, q, juste).arrets[0]; assert.ok(x.depart - x.arrivee >= 4.9 || x.depart >= juste.socMax);
+});

@@ -113,7 +113,7 @@ async function tomtom(cle, points, { corps, depart } = {}) {
   const retard = Math.max(0, s.noTrafficTravelTimeInSeconds != null ? s.travelTimeInSeconds - s.noTrafficTravelTimeInSeconds : s.trafficDelayInSeconds || 0) / 60;
   const incidents = (x.sections || []).filter(z => z.sectionType === 'TRAFFIC').map(z => {
     const causes = ((z.tec && z.tec.causes) || []).map(y => y.mainCauseCode), code = causes.includes(2) ? 2 : causes.find(y => CAUSES[y]);
-    return { a: pts[z.startPointIndex], b: pts[z.endPointIndex], min: (z.delayInSeconds || 0) / 60, cause: CAUSES[code] || CATEGORIES[z.simpleCategory] || 'ralentissement' };
+    return { ia: z.startPointIndex, ib: z.endPointIndex, a: pts[z.startPointIndex], b: pts[z.endPointIndex], min: (z.delayInSeconds || 0) / 60, cause: CAUSES[code] || CATEGORIES[z.simpleCategory] || 'ralentissement' };
   }).filter(z => z.a && z.b);
   return { pts, minutes: s.travelTimeInSeconds / 60, retard, incidents, lu: Date.now() };
 }
@@ -123,7 +123,10 @@ async function trafic(cle, tr, depart) {
   const p = Array.from({ length: n }, (_, i) => M.pointAu(tr, total * i / (n - 1)));
   const r = await tomtom(cle, [p[0], p[n - 1]], { depart, corps: { supportingPoints: p.map(x => ({ latitude: +x[1].toFixed(6), longitude: +x[0].toFixed(6) })) } });
   if (M.horsTrace(M.ligne(r.pts), tr, 500) > 0.1) throw new Error('circulation non lue sur ce tracé');
-  r.incidents = r.incidents.map(z => { const [a, b] = [M.projeter(tr, z.a).km, M.projeter(tr, z.b).km].sort((x, y) => x - y); return { ...z, km0: a, km1: b }; }).filter(z => z.min >= 0.5 || z.cause === 'route fermée');
+  // Place d'un point dans le trajet, estimée par son rang chez TomTom : un aller-retour passe deux fois au même endroit.
+  const tt = M.ligne(r.pts), ech = total / tt.km[tt.km.length - 1];
+  const place = (q, i) => { const e = tt.km[i] * ech, l = M.passages(tr, q, 1500); return l.length ? l.reduce((m, x) => (Math.abs(x.km - e) < Math.abs(m.km - e) ? x : m)).km : e; };
+  r.incidents = r.incidents.map(z => { const [a, b] = [place(z.a, z.ia), place(z.b, z.ib)].sort((x, y) => x - y); return { ...z, km0: a, km1: b }; }).filter(z => z.min >= 0.5 || z.cause === 'route fermée');
   return r;
 }
 

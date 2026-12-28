@@ -9,6 +9,7 @@ Planificateur de trajets pour Xpeng G6 Performance. Application web installable 
 - % de batterie réglable à destination, en arrivant à chaque borne et en repartant
 - Arrêts proposés automatiquement ou choisis à la main ; ouverture dans Google Maps ou Waze (un arrêt à la fois), adresse à copier pour l'appli Xpeng
 - Autres voitures au choix (chiffres EV Database) ou à renseigner ; Xpeng G6 par défaut à chaque ouverture
+- Aller-retour, avec ou sans les mêmes étapes, temps sur place compris ; chaque passage devant une station est compté à part
 - Jusqu'à trois trajets, dont un sans péage quand il existe (OSRM et Valhalla)
 - Circulation TomTom, avec une clé gratuite personnelle gardée sur l'appareil ; suivi en route qui propose un autre trajet s'il fait gagner 5 min
 - Favoris et dix derniers trajets, ouverture dans ABRP

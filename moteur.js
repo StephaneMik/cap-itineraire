@@ -149,17 +149,37 @@ function profil(tr, relief, c, trafic) {
 }
 
 /* Position la plus proche sur le trajet : { km, ecart (m) } */
-function projeter(tr, p) {
-  const kx = Math.cos(p[1] * RAD) * RAD * R, ky = RAD * R;
+function projeter(tr, p) { return passages(tr, p, Infinity)[0]; }
+/* Tous les passages du trajet à moins de `max` mètres de p, dans l'ordre : un aller-retour en donne deux.
+   Deux passages à moins de 20 km l'un de l'autre n'en font qu'un, au plus près. */
+function passages(tr, p, max) {
+  const kx = Math.cos(p[1] * RAD) * RAD * R, ky = RAD * R, seuil2 = max * max, res = [];
   let best = Infinity, km = 0;
+  const clore = () => {
+    if (best === Infinity) return;
+    const x = { km, ecart: Math.sqrt(best) }, d = res[res.length - 1];
+    if (d && x.km - d.km < 20) { if (x.ecart < d.ecart) res[res.length - 1] = x; } else res.push(x);
+    best = Infinity;
+  };
   for (let i = 1; i < tr.pts.length; i++) {
     const ax = (tr.pts[i - 1][0] - p[0]) * kx, ay = (tr.pts[i - 1][1] - p[1]) * ky;
     const dx = (tr.pts[i][0] - p[0]) * kx - ax, dy = (tr.pts[i][1] - p[1]) * ky - ay;
     const l = dx * dx + dy * dy, u = l ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l)) : 0;
     const q = (ax + u * dx) ** 2 + (ay + u * dy) ** 2;
+    if (q > seuil2) { clore(); continue; }
     if (q < best) { best = q; km = tr.km[i - 1] + u * (tr.km[i] - tr.km[i - 1]); }
   }
-  return { km, ecart: Math.sqrt(best) };
+  clore();
+  return res;
+}
+/* Kilomètre de chaque étape, dans l'ordre du trajet : une ville traversée deux fois a deux places. */
+function placer(tr, points) {
+  let avant = 0;
+  return points.map(p => {
+    const proche = projeter(tr, p), l = passages(tr, p, proche.ecart + 300).filter(x => x.km > avant + 0.5);
+    avant = l.length ? l[0].km : Math.max(avant, proche.km);
+    return avant;
+  });
 }
 
 /* Minutes pour passer de a % à b % sur une borne de `kw` */
@@ -188,7 +208,7 @@ function definir(id, { nom, batterie, masse, cda, ref, max, minutes }) {
 }
 for (const [id, [nom, batterie, masse, cda, wh, max, minutes]] of Object.entries(AUTRES)) definir(id, { nom, batterie, masse, cda, ref: [110, wh], max, minutes });
 
-const ARRET_FIXE = 5; // min : se garer, brancher, payer
+const ARRET_FIXE = 5, CHARGE_MIN = 5; // minutes perdues par arrêt ; un arrêt recharge au moins 5 % // min : se garer, brancher, payer
 
 /* Énergie en % entre deux arrêts (null = départ ou arrivée), demi-détours compris */
 function besoin(pr, c, a, b) {
@@ -213,7 +233,7 @@ function simuler(pr, choisies, c) {
     const suivant = st[i + 1] || null;
     const requis = besoin(pr, c, s, suivant) + seuil(suivant, c);
     const arrivee = soc;
-    const cible = Math.max(arrivee, 0, s.cible != null ? s.cible : Math.min(c.socMax, requis));
+    const cible = Math.max(arrivee, 0, s.cible != null ? s.cible : Math.min(c.socMax, Math.max(requis, arrivee + CHARGE_MIN)));
     const tps = tempsCharge(Math.max(0, arrivee), cible, s.kw, c);
     const e = (cible - Math.max(0, arrivee)) / 100 * VEHICULES[c.vehicule].batterie;
     const bas = arrivee < seuil(s, c) - 0.05;
@@ -240,6 +260,10 @@ function socAu(pr, arrets, c, x) {
    borne.impose : arrêt obligatoire. borne.cible et borne.min : niveaux de départ et d'arrivée choisis à la main.
    c.malusArret (facultatif) : minutes fictives par arrêt, pour préférer un trajet avec moins d'arrêts. */
 function planAuto(pr, bornes, c) {
+  // Un arrêt pour presque rien n'est accepté que si le trajet est impossible autrement.
+  return chercherPlan(pr, bornes, c, CHARGE_MIN) || chercherPlan(pr, bornes, c, 0);
+}
+function chercherPlan(pr, bornes, c, mini) {
   const st = [...bornes].sort((x, y) => x.km - y.km), n = st.length;
   // Prochain arrêt obligatoire après chaque station : on ne peut pas le sauter.
   const borneMax = Array(n + 1).fill(n);
@@ -263,7 +287,9 @@ function planAuto(pr, bornes, c) {
       const s = st[j] || null, b = besoin(pr, c, st[i], s), requis = b + seuil(s, c), choisi = st[i].cible;
       if (choisi == null && requis > c.socMax) continue;
       for (const l of lab[i]) {
-        const dep = Math.max(l.soc, choisi != null ? choisi : requis);
+        const plein = l.soc + mini > c.socMax;
+        if (plein && mini && choisi == null && !st[i].impose) continue;
+        const dep = Math.max(l.soc, choisi != null ? choisi : Math.max(requis, plein ? 0 : l.soc + mini));
         if (dep < requis) continue;
         const cout = l.cout + ARRET_FIXE + tempsCharge(l.soc, dep, st[i].kw, c) + passage(s);
         if (!s) { if (!fin || cout < fin.cout) fin = { cout, prec: l }; }
@@ -387,7 +413,7 @@ function etatStation(b, direct, maintenant = Date.now()) {
   return r;
 }
 
-root.Moteur = { ouverte, txtHoraires, ligne, horsTrace, restant, socAu, definir, TARIFS, TARIFS_DATE, couleur, VEHICULES, TYPES, OPERATEURS, ARRET_FIXE, distance, consommation, typeRoute, lireTrajet, echantillon,
+root.Moteur = { passages, placer, ouverte, txtHoraires, ligne, horsTrace, restant, socAu, definir, TARIFS, TARIFS_DATE, couleur, VEHICULES, TYPES, OPERATEURS, ARRET_FIXE, distance, consommation, typeRoute, lireTrajet, echantillon,
   pointAu, indiceAu, interp, profil, projeter, tempsCharge, besoin, simuler, planAuto, kilowatts, lireBornes, lireStations, lireDirect, etatStation };
 if (typeof module !== 'undefined') module.exports = root.Moteur;
 })(typeof window !== 'undefined' ? window : globalThis);
