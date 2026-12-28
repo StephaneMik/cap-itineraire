@@ -26,9 +26,10 @@ label select { color: var(--text); font-size: 15px; } .u input { font-size: 15px
 .grille { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; margin-top: 10px; }
 details { border-top: 1px solid var(--line); padding: 10px 0; } summary { font-weight: 600; cursor: pointer; padding: 4px 0; }
 details > label { margin-top: 10px; }
-.lieu { position: relative; display: grid; grid-template-columns: 62px 1fr auto; align-items: center; gap: 6px; margin-bottom: 8px; }
+#zoneLieux { border: 0; margin: 0; padding: 0; min-width: 0; } #zoneLieux:disabled { opacity: .55; }
+.lieu { position: relative; display: grid; grid-template-columns: 36px 52px minmax(0, 1fr) 40px; align-items: center; gap: 6px; margin-bottom: 8px; }
 .lieu > label { display: block; } .lieu button { min-width: 40px; padding: 4px; }
-.sugg { position: absolute; top: 100%; left: 68px; right: 0; z-index: 5; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px #0003; overflow: hidden; }
+.sugg { position: absolute; top: 100%; left: 36px; right: 0; z-index: 5; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px #0003; overflow: hidden; }
 .sugg button { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; padding: 9px 12px; } .sugg small { color: var(--muted); display: block; }
 .vitesses { width: 100%; border-collapse: collapse; } .vitesses th { text-align: left; font-weight: 400; font-size: 13px; color: var(--muted); }
 .vitesses td { padding: 3px 0; } .vitesses td { white-space: nowrap; } .vitesses .u input { width: 72px; } .vitesses td:last-child, .vitesses th:last-child { text-align: right; font-variant-numeric: tabular-nums; }
@@ -99,3 +100,7 @@ body.verrouille { display: grid; grid-template-columns: 1fr; place-items: center
 
 .quand .case { margin-top: 0; flex: none; } #blocRetourEtapes { margin: 0 0 8px; }
 @media (max-width: 860px) { #panneau { padding-bottom: 110px; } }
+.lieu .poignee { min-width: 0; width: 36px; height: 40px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 20px; line-height: 1; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#lieux.glisse { user-select: none; -webkit-user-select: none; } #lieux.glisse .lieu { transition: transform .15s; }
+#lieux.glisse .lieu.tenu { transition: none; z-index: 6; background: var(--pl); border-radius: 8px; box-shadow: 0 6px 18px #0003; } #lieux.glisse .poignee { cursor: grabbing; }
+@media (prefers-reduced-motion: reduce) { #lieux.glisse .lieu { transition: none; } }

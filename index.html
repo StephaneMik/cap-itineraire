@@ -30,11 +30,13 @@
       <label>Puissance de charge maximale <span class="u"><input id="pKw" type="number" min="20" max="500" step="5"> kW</span></label>
     </div>
     <details id="trajets"><summary>Mes trajets</summary><div id="listeTrajets"></div></details>
+    <fieldset id="zoneLieux" aria-label="Lieux du trajet">
     <div id="lieux"></div>
     <div class="quand" id="quand"><label>Partir <select id="jour"></select></label><input id="date" type="date" aria-label="Date de départ" hidden><label id="aHeure" hidden>à <select id="heureDep" aria-label="Heure de départ"></select></label></div>
-    <div class="ligne"><button type="button" id="ajout-etape">+ Étape</button><button type="button" id="inverser">Inverser</button><button type="button" id="position">Partir d’ici</button></div>
+    <div class="ligne"><button type="button" id="ajout-etape">+ Étape</button><button type="button" id="inverser">Inverser</button><button type="button" id="position">Partir d’ici</button><button type="button" id="effacer">Tout effacer</button></div>
     <div class="quand"><label class="case"><input type="checkbox" id="retour"> Aller-retour</label><label id="blocSurPlace" hidden>sur place <select id="surPlace"><option value="0">aucun arrêt</option><option value="30">30 min</option><option value="60">1 h</option><option value="120">2 h</option><option value="180">3 h</option><option value="240">4 h</option><option value="360">6 h</option><option value="480">8 h</option><option value="720">12 h</option><option value="1440">24 h</option></select></label></div>
     <label class="case" id="blocRetourEtapes" hidden><input type="checkbox" id="retourEtapes"> Repasser par les étapes au retour</label>
+    </fieldset>
     <button id="calculer" class="principal">Calculer l’itinéraire</button>
     <p id="etat" role="status" hidden></p>
     <div id="suivi" role="status" hidden></div>

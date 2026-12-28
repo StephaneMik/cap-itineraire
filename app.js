@@ -113,15 +113,18 @@ function trajet() {
 function dessinerLieux() {
   $('retour').checked = R.retour; $('retourEtapes').checked = R.retourEtapes; $('surPlace').value = R.surPlace;
   $('blocSurPlace').hidden = !R.retour; $('blocRetourEtapes').hidden = !R.retour || R.lieux.length < 3;
+  $('zoneLieux').disabled = !!suivi; // pas de modification des lieux pendant le suivi
+  $('effacer').textContent = effaces ? 'Rétablir' : 'Tout effacer'; $('effacer').disabled = !effaces && R.lieux.length < 3 && !R.lieux.some(Boolean);
   const z = $('lieux'); z.replaceChildren();
   R.lieux.forEach((l, i) => {
     const fin = i === R.lieux.length - 1, etape = i > 0 && !fin, nom = i === 0 ? 'Départ' : fin ? 'Arrivée' : 'Étape';
     const d = document.createElement('div'); d.className = 'lieu';
-    d.innerHTML = `<label for="lieu${i}">${nom}</label><input id="lieu${i}" placeholder="Ville ou adresse" value="${esc(l ? l.nom : '')}">` +
-      (etape ? '<button type="button" aria-label="Retirer cette étape">✕</button>' : '') + '<div class="sugg" hidden></div>';
+    d.innerHTML = `<button type="button" class="poignee" title="Glisser pour changer l’ordre" aria-label="Déplacer : ${nom}${l ? ' ' + esc(l.nom) : ''}. Glisser, ou flèches haut et bas">⠿</button><label for="lieu${i}">${nom}</label><input id="lieu${i}" placeholder="Ville ou adresse" value="${esc(l ? l.nom : '')}">` +
+      `<button type="button" class="oter" aria-label="${etape ? 'Retirer cette étape' : fin ? 'Effacer l’arrivée' : 'Effacer le départ'}">✕</button>` + '<div class="sugg" hidden></div>';
     const inp = d.querySelector('input'), sg = d.querySelector('.sugg'); let t, n = 0;
     inp.oninput = () => {
-      R.lieux[i] = null; clearTimeout(t); const q = inp.value.trim(), moi = ++n;
+      if (R.lieux[i]) { R.lieux[i] = null; garder(); aCalculer(); }
+      if (effaces) { effaces = null; $('effacer').textContent = 'Tout effacer'; } $('effacer').disabled = false; clearTimeout(t); const q = inp.value.trim(), moi = ++n;
       if (q.length < 3) { sg.hidden = true; return; }
       t = setTimeout(async () => {
         let r; try { r = await S.chercher(q); } catch { r = null; }
@@ -141,9 +144,44 @@ function dessinerLieux() {
       if (e.key === 'Enter' && !sg.hidden) { e.preventDefault(); const b = sg.querySelector('button'); b && b.click(); }
     };
     d.addEventListener('focusout', e => { if (!d.contains(e.relatedTarget)) setTimeout(() => { sg.hidden = true; }, 200); });
-    if (etape) d.querySelector('button').onclick = () => { R.lieux.splice(i, 1); garder(); dessinerLieux(); aCalculer(); };
+    d.querySelector('.oter').onclick = () => {
+      if (etape) R.lieux.splice(i, 1); else R.lieux[i] = null;
+      lieuxChanges(); if (!etape) $('lieu' + i).focus();
+    };
+    glisser(d, i);
     z.append(d);
   });
+}
+let effaces = null; // lieux effacés d'un coup, pour pouvoir les rétablir
+function lieuxChanges() { effaces = null; garder(); dessinerLieux(); aCalculer(); }
+function deplacer(de, vers) {
+  if (vers === de || vers < 0 || vers >= R.lieux.length) return false;
+  R.lieux.splice(vers, 0, ...R.lieux.splice(de, 1)); lieuxChanges(); return true;
+}
+/* Changer l'ordre en tirant la poignée, au doigt ou à la souris (flèches haut et bas au clavier). */
+function glisser(d, i) {
+  const g = d.querySelector('.poignee'), z = $('lieux');
+  g.onkeydown = e => {
+    const pas = { ArrowUp: -1, ArrowDown: 1 }[e.key]; if (!pas) return;
+    e.preventDefault(); if (deplacer(i, i + pas)) z.children[i + pas].querySelector('.poignee').focus();
+  };
+  g.onpointerdown = e => {
+    if (e.button || !e.isPrimary) return;
+    e.preventDefault(); if (document.activeElement) document.activeElement.blur();
+    g.setPointerCapture(e.pointerId);
+    const l = [...z.children], haut = l.map(x => x.offsetTop), pas = haut[1] - haut[0], y0 = e.clientY; let vers = i;
+    z.classList.add('glisse'); d.classList.add('tenu');
+    g.onpointermove = m => {
+      const dy = Math.max(haut[0] - haut[i], Math.min(haut[l.length - 1] - haut[i], m.clientY - y0));
+      vers = i + Math.round(dy / pas); d.style.transform = `translateY(${dy}px)`;
+      l.forEach((x, k) => { if (k !== i) x.style.transform = k > i && k <= vers ? `translateY(${-pas}px)` : k < i && k >= vers ? `translateY(${pas}px)` : ''; });
+    };
+    const fin = garde => {
+      g.onpointermove = g.onpointerup = g.onpointercancel = null; z.classList.remove('glisse'); d.classList.remove('tenu');
+      if (!garde || !deplacer(i, vers)) l.forEach(x => { x.style.transform = ''; });
+    };
+    g.onpointerup = () => fin(true); g.onpointercancel = () => fin(false);
+  };
 }
 function majConso() {
   const c = conditions();
@@ -158,7 +196,16 @@ function remplir() {
   majConso();
 }
 let attente;
-const aCalculer = () => { if (actif >= 0) etat('Lieux modifiés : touche « Calculer l’itinéraire » pour mettre à jour le trajet.'); };
+/* L'ancien trajet ne correspond plus aux lieux affichés : on le retire, calcul en cours compris. */
+function fermerTrajet() {
+  ++jeton; ++calcul; routes = []; actif = -1; choix.clear(); marqueurs.clear();
+  for (const c of [calque, calqueBornes, calqueTrafic]) c.clearLayers();
+  $('resultats').hidden = $('liste').hidden = true; $('calculer').disabled = false;
+}
+function aCalculer() {
+  if (actif < 0 && !$('calculer').disabled) return;
+  fermerTrajet(); etat('Lieux modifiés : touche « Calculer l’itinéraire » pour mettre à jour le trajet.');
+}
 /* ---- Véhicule ---- */
 function appliquerPerso() { M.definir('perso', { nom: 'Autre véhicule', batterie: R.perso.batterie, masse: 1900, cda: 0.68, ref: [130, R.perso.conso * 10], max: R.perso.kw }); }
 function dessinerVoiture() {
@@ -211,12 +258,20 @@ $('form').addEventListener('change', e => {
   if (id === 'rayon' || id === 'kwMin') attente = setTimeout(() => ouvrir(actif), 900);
   else { routes.forEach(r => { r.pr = null; }); $('auto').disabled ? afficher() : revoir(); }
 });
-$('ajout-etape').onclick = () => { if (R.lieux.length < 8) { R.lieux.splice(R.lieux.length - 1, 0, null); dessinerLieux(); $('lieu' + (R.lieux.length - 2)).focus(); } };
-$('inverser').onclick = () => { R.lieux.reverse(); garder(); dessinerLieux(); aCalculer(); };
+$('ajout-etape').onclick = () => {
+  if (R.lieux.length >= 8) return etat('Six étapes au maximum.', true);
+  R.lieux.splice(R.lieux.length - 1, 0, null); lieuxChanges(); $('lieu' + (R.lieux.length - 2)).focus();
+};
+$('effacer').onclick = () => {
+  const avant = effaces ? null : R.lieux;
+  R.lieux = effaces || [null, null]; lieuxChanges(); effaces = avant; dessinerLieux();
+  etat(avant ? 'Départ, étapes et arrivée effacés. « Rétablir » les remet.' : '');
+};
+$('inverser').onclick = () => { R.lieux.reverse(); lieuxChanges(); };
 $('position').onclick = () => {
   if (!navigator.geolocation) return etat('La position n’est pas disponible sur cet appareil.', true);
   etat('Recherche de ta position…');
-  navigator.geolocation.getCurrentPosition(p => { etat(''); R.lieux[0] = { nom: 'Ma position', p: [p.coords.longitude, p.coords.latitude] }; garder(); dessinerLieux(); aCalculer(); },
+  navigator.geolocation.getCurrentPosition(p => { etat(''); R.lieux[0] = { nom: 'Ma position', p: [p.coords.longitude, p.coords.latitude] }; lieuxChanges(); },
     () => etat('Position introuvable. Autorise la localisation pour ce site, ou saisis une adresse.', true), { timeout: 15000, enableHighAccuracy: true });
 };
 $('caler').onclick = () => {
@@ -761,7 +816,7 @@ function arreterSuivi() {
   clearInterval(suivi.minuteur); if (suivi.ecran) suivi.ecran.release().catch(() => {});
   Object.assign(R, suivi.avant); suivi.moi && suivi.moi.remove(); suivi = null; $('suivi').hidden = true; $('suivre').hidden = false; remplir(); garder();
   if (routes[actif] && routes[actif].enRoute) { // tronçon calculé en route : il ne doit pas remplacer le trajet complet
-    routes = []; actif = -1; choix.clear(); calque.clearLayers(); calqueTrafic.clearLayers(); $('resultats').hidden = $('liste').hidden = true;
+    fermerTrajet();
     etat('Suivi arrêté. Relance le calcul pour revoir le trajet complet.');
   }
 }
@@ -769,7 +824,7 @@ $('suivre').onclick = async () => {
   if (!cleTT()) { $('circulation').open = true; $('cleTomtom').focus(); return etat('La surveillance a besoin de la circulation : ajoute d’abord ta clé TomTom. Pour le guidage seul, touche « Waze » sous un arrêt.', true); }
   if (!navigator.geolocation) return etat('La position n’est pas disponible sur cet appareil.', true);
   if (!routes[actif]) return;
-  suivi = { avant: { lieux: R.lieux, retour: R.retour, socDepart: R.socDepart } }; $('suivre').hidden = true; dessinerJours();
+  suivi = { avant: { lieux: R.lieux, retour: R.retour, socDepart: R.socDepart } }; $('suivre').hidden = true; dessinerJours(); dessinerLieux();
   panneauSuivi('<p>Recherche de ta position…</p>'); $('suivi').scrollIntoView({ block: 'start' }); garderEcran();
   veiller(); noterSuivi();
   pointer();
