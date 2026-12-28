@@ -8,8 +8,8 @@ const NOMS = { autoroute: 'Autoroute', voieRapide: 'Voie rapide', nationale: 'Na
 
 /* ---- Réglages, gardés sur l'appareil ---- */
 const DEFAUT = { lieux: [null, null], version: 2, vitesses: { autoroute: 135, voieRapide: 112, nationale: 92, departementale: 82, ville: 30 }, temperature: 15, charge: 100,
-  pluie: false, socDepart: 90, socArrivee: 15, socMin: 10, socMax: 80, pref: ['electra', 'atlante'], appoint: ['ionity', 'fastned', 'powerdot'], kwMin: 150, rayon: 5, correction: 0 };
-const CLE = 'itineraire-reglages', NUM = ['temperature', 'charge', 'socDepart', 'socArrivee', 'socMin', 'socMax', 'correction'];
+  pluie: false, socDepart: 90, socArrivee: 15, socMin: 10, socMax: 80, pref: ['electra', 'atlante'], appoint: ['ionity', 'fastned', 'powerdot'], kwMin: 150, rayon: 5, vehicule: 'my25', corrections: {}, perso: { batterie: 60, conso: 22, kw: 130 }, inverse: true };
+const CLE = 'itineraire-reglages', NUM = ['temperature', 'charge', 'socDepart', 'socArrivee', 'socMin', 'socMax'];
 /* Sert aussi aux liens partagés : on ne reprend que des valeurs du type attendu. */
 function valider(x) {
   const r = structuredClone(DEFAUT);
@@ -19,7 +19,12 @@ function valider(x) {
   const n = (v, a, b, d) => (typeof v === 'number' && isFinite(v) ? Math.min(b, Math.max(a, v)) : d);
   for (const k of NUM) { const e = $(k); r[k] = n(x[k], +e.min, +e.max, r[k]); }
   for (const t of M.TYPES) r.vitesses[t] = n(x.vitesses && x.vitesses[t], 10, 150, r.vitesses[t]);
-  r.pluie = x.pluie === true;
+  r.pluie = x.pluie === true; r.inverse = x.inverse !== false;
+  for (const k of ['batterie', 'conso', 'kw']) { const e = $('p' + k[0].toUpperCase() + k.slice(1)); r.perso[k] = n(x.perso && x.perso[k], +e.min, +e.max, r.perso[k]); }
+  if (x.vehicule === 'perso' || Object.hasOwn(M.VEHICULES, x.vehicule)) r.vehicule = x.vehicule;
+  // Une correction par voiture ; l'ancien réglage unique était celui du G6.
+  for (const v of [...Object.keys(M.VEHICULES), 'perso']) { const y = n(x.corrections && x.corrections[v], -40, 60, 0); if (y) r.corrections[v] = y; }
+  if (typeof x.correction === 'number' && !x.corrections) r.corrections.my25 = n(x.correction, -40, 60, 0);
   for (const k of ['kwMin', 'rayon']) if ([...$(k).options].some(o => +o.value === x[k])) r[k] = x[k];
   if (Array.isArray(x.pref) && Array.isArray(x.appoint)) {
     r.pref = M.OPERATEURS.map(o => o.id).filter(i => x.pref.includes(i));
@@ -31,9 +36,10 @@ function valider(x) {
 }
 let R, arretsLien = null;
 const lire = t => { try { return JSON.parse(t); } catch { return null; } };
-const garder = () => { try { localStorage.setItem(CLE, JSON.stringify(R)); } catch { /* navigation privée */ } };
+const stock = () => window.Acces.stockage();
+const garder = () => { try { stock().setItem(CLE, JSON.stringify(R)); } catch { /* navigation privée */ } };
 const reseaux = () => [...R.pref, ...R.appoint];
-const conditions = () => ({ ...R, vehicule: 'my25', correction: 1 + R.correction / 100 });
+const conditions = () => ({ ...R, correction: 1 + (R.corrections[R.vehicule] || 0) / 100 });
 
 /* ---- Carte ---- */
 const carte = L.map('carte', { zoomControl: false }).setView([46.6, 2.4], 6);
@@ -52,11 +58,14 @@ const echelle = () => $('carte').classList.toggle('loin', carte.getZoom() < 10);
 carte.on('zoomend', echelle); echelle();
 carte.on('popupopen popupclose', e => $('carte').classList.toggle('ouverte', e.type === 'popupopen'));
 const marqueurs = new Map();
+function recentrer(b) {
+  const m = marqueurs.get(b.id);
+  if (m && !carte.getBounds().pad(-0.1).contains(m.getLatLng())) carte.panTo(m.getLatLng());
+}
 function viser(b, oui) { // met une station en évidence sur la carte
   const m = marqueurs.get(b.id), e = m && m.getElement(); if (!e) return;
   e.classList.toggle('vise', oui); m.setZIndexOffset(oui ? 2000 : choix.has(b.id) ? 500 : 0);
   if (!oui) return m.closeTooltip();
-  if (!carte.getBounds().pad(-0.1).contains(m.getLatLng())) carte.panTo(m.getLatLng());
   m.openTooltip();
 }
 
@@ -109,12 +118,30 @@ function majConso() {
 function remplir() {
   dessinerLieux();
   $('vitesses').innerHTML = M.TYPES.map(t => `<tr><td><label for="v-${t}">${NOMS[t]}</label></td><td><span class="u"><input id="v-${t}" type="number" min="10" max="150" value="${R.vitesses[t]}"> km/h</span></td><td id="c-${t}"></td></tr>`).join('');
-  dessinerReseaux();
+  dessinerReseaux(); dessinerVoiture();
   for (const k of [...NUM, 'kwMin', 'rayon']) $(k).value = R[k];
   $('pluie').checked = R.pluie;
   majConso();
 }
 let attente;
+/* ---- Véhicule ---- */
+function appliquerPerso() { M.definir('perso', { nom: 'Autre véhicule', batterie: R.perso.batterie, masse: 1900, cda: 0.68, ref: [130, R.perso.conso * 10], max: R.perso.kw }); }
+function dessinerVoiture() {
+  appliquerPerso();
+  const v = Object.entries(M.VEHICULES).filter(([k]) => k !== 'perso');
+  $('vehicule').innerHTML = v.map(([k, x]) => `<option value="${k}">${k === 'my25' ? 'Mon ' : ''}${esc(x.nom)}</option>`).join('') + '<option value="perso">Autre véhicule (à renseigner)</option>';
+  $('vehicule').value = R.vehicule;
+  $('autreVoiture').hidden = R.vehicule === 'my25';
+  $('autreVoiture').querySelector('span').textContent = 'Calcul pour une autre voiture que la tienne. Ajuste la batterie au départ.';
+  $('perso').hidden = R.vehicule !== 'perso';
+  $('pBatterie').value = R.perso.batterie; $('pConso').value = R.perso.conso; $('pKw').value = R.perso.kw;
+  $('correction').value = R.corrections[R.vehicule] || 0;
+}
+function changerVoiture(v) {
+  R.vehicule = v; garder(); dessinerVoiture(); majConso();
+  if (actif >= 0) { routes.forEach(r => { r.pr = null; }); proposer(); }
+}
+$('retourG6').onclick = () => changerVoiture('my25');
 function dessinerReseaux() {
   $('operateurs').replaceChildren(...M.OPERATEURS.map(o => {
     const b = document.createElement('button'), role = R.pref.includes(o.id) ? 'pref' : R.appoint.includes(o.id) ? 'appoint' : '';
@@ -132,9 +159,12 @@ function dessinerReseaux() {
 $('form').addEventListener('change', e => {
   const id = e.target.id;
   if (id.startsWith('lieu') || id.startsWith('mes')) return;
+  if (id === 'vehicule') return changerVoiture(e.target.value);
   const borner = (el, d) => { const v = el.value === '' || isNaN(+el.value) ? d : Math.min(+el.max, Math.max(+el.min, +el.value)); el.value = v; return v; };
   if (id.startsWith('v-')) { const t = id.slice(2); R.vitesses[t] = borner(e.target, R.vitesses[t]); }
   else if (NUM.includes(id)) R[id] = borner(e.target, R[id]);
+  else if (id === 'correction') R.corrections[R.vehicule] = borner(e.target, 0);
+  else if (/^p[BCK]/.test(id)) { const k = id[1].toLowerCase() + id.slice(2); R.perso[k] = borner(e.target, R.perso[k]); appliquerPerso(); }
   else if (id === 'pluie') R.pluie = e.target.checked;
   else if (id === 'kwMin' || id === 'rayon') R[id] = +e.target.value;
   else return;
@@ -143,7 +173,7 @@ $('form').addEventListener('change', e => {
   // Distance et puissance changent la liste ; les autres réglages ne demandent qu'un recalcul.
   clearTimeout(attente);
   if (id === 'rayon' || id === 'kwMin') attente = setTimeout(() => ouvrir(actif), 900);
-  else { routes[actif].pr = null; afficher(); }
+  else { routes.forEach(r => { r.pr = null; }); afficher(); }
 });
 $('ajout-etape').onclick = () => { if (R.lieux.length < 8) { R.lieux.splice(R.lieux.length - 1, 0, null); dessinerLieux(); $('lieu' + (R.lieux.length - 2)).focus(); } };
 $('inverser').onclick = () => { R.lieux.reverse(); garder(); dessinerLieux(); };
@@ -158,7 +188,7 @@ $('caler').onclick = () => {
   if (!(v >= 60 && m >= 8)) return etat('Saisis la vitesse et la consommation lues dans la voiture.', true);
   const x = Math.round((m * 10 / M.consommation('autoroute', v, { ...conditions(), correction: 1 }) - 1) * 100);
   $('correction').value = x; $('correction').dispatchEvent(new Event('change', { bubbles: true }));
-  etat(`Correction réglée à ${R.correction > 0 ? '+' : ''}${R.correction} %.`);
+  etat(`Correction réglée à ${x > 0 ? '+' : ''}${R.corrections[R.vehicule]} % pour ${M.VEHICULES[R.vehicule].nom}.`);
 };
 
 /* ---- Calcul ---- */
@@ -328,7 +358,8 @@ function fiche(b, bouton) {
 const lienWaze = p => `https://waze.com/ul?ll=${p[1].toFixed(6)}%2C${p[0].toFixed(6)}&navigate=yes`;
 function liens(li, p, texte) { // texte : adresse à coller dans l'appli Xpeng
   const d = document.createElement('div'); d.className = 'liens';
-  d.innerHTML = `<a class="bouton" target="_blank" rel="noopener" href="${lienWaze(p)}">Waze</a><a class="bouton" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${p[1]},${p[0]}">Google Maps</a><button type="button">Copier pour Xpeng</button>`;
+  d.innerHTML = `<a class="bouton" target="_blank" rel="noopener" href="${lienWaze(p)}">Waze</a><a class="bouton" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${p[1]},${p[0]}">Google Maps</a>${R.vehicule === 'my25' ? '<button type="button">Copier pour Xpeng</button>' : ''}`;
+  if (R.vehicule !== 'my25') return li.append(d);
   d.querySelector('button').onclick = async () => {
     const t = await texte();
     try { await navigator.clipboard.writeText(t); etat(`Copié : ${t}. Dans l’appli Xpeng, colle-le dans la recherche de destination, puis envoie-la à la voiture.`); }
@@ -379,7 +410,7 @@ function afficher() {
   const fin = R.lieux[R.lieux.length - 1], liFin = li(`<b>${esc(fin?.nom ?? 'Arrivée')}</b><p class="note">Arrivée à ${nb(Math.max(0, s.socFinal))} %, après ${duree(s.minutes)}</p>`);
   if (fin) liens(liFin, fin.p, async () => fin.nom);
   $('deroule').replaceChildren(ol);
-  afficherBornes(r, pr, c); lienMaps(r, s);
+  afficherBornes(r, pr, c); lienMaps(r, s); historiser(pr, s);
   $('sources').textContent = (r.relief ? (r.relief.part < 0.98 ? 'Relief pris en compte sur la partie française seulement. ' : '') : r.relief === null ? 'Relief indisponible : consommation calculée à plat. ' : '') +
     `État des bornes : base nationale transport.data.gouv.fr, tel que publié par les opérateurs. Il décrit l’instant présent, pas l’heure de ton passage. Durées calculées avec tes vitesses moyennes, plus ${M.ARRET_FIXE} min par arrêt, sans trafic.`;
 }
@@ -389,7 +420,8 @@ function afficherBornes(r, pr, c) {
   $('direct').textContent = !direct ? '' : direct.erreur ? 'État en direct indisponible pour le moment.' : `État relevé à ${heure(direct.lu)}`;
   if (caches) $('direct').textContent += ` ${caches} station${caches > 1 ? 's' : ''} à plus de ${DETOUR_MAX} min de détour masquée${caches > 1 ? 's' : ''}.`;
   $('bornes').innerHTML = v.length ? '' : `<p class="note">${reseaux().length ? 'Aucune borne trouvée avec ces critères.' : 'Choisis au moins un réseau.'}</p>`;
-  v.forEach(b => {
+  $('ordre').textContent = R.inverse ? '⇅ De l’arrivée au départ' : '⇅ Du départ à l’arrivée'; $('ordre').hidden = v.length < 2;
+  (R.inverse ? [...v].reverse() : v).forEach(b => {
     const on = choix.has(b.id);
     // Niveau à l'arrivée compte tenu des arrêts choisis avant cette borne
     const avant = choisies(r).filter(x => x.km < b.km), k = avant.length;
@@ -398,10 +430,10 @@ function afficherBornes(r, pr, c) {
     l.innerHTML = `<input type="checkbox" ${on ? 'checked' : ''}>${logo(b)}<span>${R.pref.includes(b.op) ? '★ ' : ''}${titre(b)}<small>km ${nb(b.km)}, ${txtPoints(b)}</small>${txtEtat(b)}<button type="button" class="voir">Voir sur la carte</button></span>
       <span class="det">${txtDetour(b)}<small class="${soc < R.socMin ? 'rouge' : ''}">${soc < 0 ? 'hors de portée' : 'arrivée à ' + nb(soc) + ' %'}</small></span>`;
     l.querySelector('input').onchange = () => basculer(b.id);
-    // Court délai : la carte ne saute pas quand on fait défiler la liste. Rien au toucher, qui simule un survol.
-    let vise; const survol = matchMedia('(hover: hover)').matches;
-    l.onmouseenter = () => { if (survol) vise = setTimeout(() => viser(b, true), 150); };
-    l.onmouseleave = () => { clearTimeout(vise); viser(b, false); };
+    // La station est signalée aussitôt ; la carte ne se déplace qu'après 3 s de survol. Rien au toucher, qui simule un survol.
+    let vise, deplace; const survol = matchMedia('(hover: hover)').matches;
+    l.onmouseenter = () => { if (survol) { vise = setTimeout(() => viser(b, true), 150); deplace = setTimeout(() => recentrer(b), 3000); } };
+    l.onmouseleave = () => { clearTimeout(vise); clearTimeout(deplace); viser(b, false); };
     l.querySelector('input').onfocus = e => { if (e.target.matches(':focus-visible')) viser(b, true); }; l.querySelector('input').onblur = () => viser(b, false);
     l.querySelector('.voir').onclick = e => { // téléphone : pas de survol
       e.preventDefault(); $('carte').scrollIntoView({ behavior: 'smooth' });
@@ -420,7 +452,9 @@ function afficherBornes(r, pr, c) {
 function lienMaps(r, s) {
   const f = p => p[1].toFixed(6) + ',' + p[0].toFixed(6), L0 = R.lieux.filter(Boolean);
   if (L0.length < 2) return;
-  const via = [...L0.slice(1, -1).map(l => ({ km: M.projeter(r.tr, l.p).km, p: l.p })), ...s.arrets.map(a => ({ km: a.borne.km, p: a.borne.p }))].sort((a, b) => a.km - b.km);
+  const via = [...L0.slice(1, -1).map(l => ({ km: M.projeter(r.tr, l.p).km, p: l.p, nom: l.nom })), ...s.arrets.map(a => ({ km: a.borne.km, p: a.borne.p, nom: a.borne.nom }))].sort((a, b) => a.km - b.km);
+  const etapesABRP = [{ nom: L0[0].nom, p: L0[0].p }, ...via, { nom: L0[L0.length - 1].nom, p: L0[L0.length - 1].p }];
+  $('abrp').href = 'https://abetterrouteplanner.com/?destinations=' + encodeURIComponent(JSON.stringify(etapesABRP.map(e => ({ address: e.nom, lat: +e.p[1].toFixed(6), lon: +e.p[0].toFixed(6) }))));
   // Waze n'accepte qu'une destination par lien : on part vers le premier arrêt.
   $('waze').href = lienWaze(via.length ? via[0].p : L0[L0.length - 1].p);
   $('waze').textContent = via.length ? 'Waze jusqu’au 1er arrêt' : 'Waze';
@@ -446,13 +480,55 @@ function lienRecu() {
     return x.r;
   } catch { return null; }
 }
+/* ---- Favoris et trajets récents, gardés sur cet appareil ---- */
+const CLE_T = 'itineraire-trajets', RECENTS = 10;
+const cleTrajet = l => l.map(x => x.p.map(v => v.toFixed(3)).join()).join(';');
+const lireTrajets = () => { const t = lire(stock().getItem(CLE_T)); return Array.isArray(t) ? t.filter(x => x && Array.isArray(x.lieux) && x.lieux.length > 1 && x.lieux.every(l => l && Array.isArray(l.p))) : []; };
+function ecrireTrajets(t) {
+  let n = 0; t.sort((a, b) => b.date - a.date);
+  try { stock().setItem(CLE_T, JSON.stringify(t.filter(x => x.favori || ++n <= RECENTS))); } catch { etat('Trajet non enregistré : le stockage de cet appareil est plein ou bloqué.', true); }
+  dessinerTrajets();
+}
+function historiser(pr, s) { // à chaque affichage : le trajet garde ses derniers arrêts
+  if ($('auto').disabled || !R.lieux.every(Boolean)) return;
+  const id = cleTrajet(R.lieux), t = lireTrajets(), x = t.find(y => y.id === id) || { id, nom: R.lieux.map(l => l.nom).join(' → ').slice(0, 160), favori: false };
+  Object.assign(x, { lieux: R.lieux, vehicule: R.vehicule, arrets: [...choix].map(([k, v]) => [k, v.cible, v.min]), route: actif, km: Math.round(pr.total), min: Math.round(s.minutes), date: Date.now() });
+  ecrireTrajets([x, ...t.filter(y => y.id !== id)]);
+}
+function dessinerTrajets() {
+  const t = lireTrajets().sort((a, b) => b.favori - a.favori || b.date - a.date), ici = R.lieux.every(Boolean) && cleTrajet(R.lieux);
+  $('listeTrajets').innerHTML = t.length ? '' : '<p class="note">Tes trajets calculés apparaîtront ici. Touche ☆ pour en garder un en favori.</p>';
+  t.forEach(x => {
+    const d = document.createElement('div'); d.className = 'trajet';
+    d.innerHTML = `<button type="button" class="ouvrir">${esc(x.nom)}<small>${nb(+x.km || 0)} km, ${duree(+x.min || 0)}, ${x.arrets?.length || 0} arrêt${x.arrets?.length > 1 ? 's' : ''}${x.vehicule && x.vehicule !== 'my25' ? ', ' + esc(M.VEHICULES[x.vehicule]?.nom) : ''}</small></button>
+      <button type="button" aria-label="${x.favori ? 'Retirer des favoris' : 'Ajouter aux favoris'}">${x.favori ? '★' : '☆'}</button><button type="button" aria-label="Renommer">✎</button><button type="button" aria-label="Supprimer">✕</button>`;
+    const [o, f, r, s] = d.querySelectorAll('button');
+    const modifier = fn => { const l = lireTrajets(), y = l.find(z => z.id === x.id); if (y) { fn(y); ecrireTrajets(l); } };
+    o.onclick = () => {
+      R = valider({ ...R, lieux: x.lieux, vehicule: x.vehicule }); arretsLien = Array.isArray(x.arrets) ? x.arrets : null; garder(); remplir(); $('trajets').open = false; calculer();
+    };
+    f.onclick = () => modifier(y => { y.favori = !y.favori; });
+    r.onclick = () => { const nom = prompt('Nom du trajet :', x.nom); if (nom && nom.trim()) modifier(y => { y.nom = nom.trim().slice(0, 160); }); };
+    s.onclick = () => { if (!x.favori || confirm(`Supprimer le favori « ${x.nom} » ?`)) ecrireTrajets(lireTrajets().filter(z => z.id !== x.id)); };
+    $('listeTrajets').append(d);
+  });
+  $('favori').textContent = t.some(x => x.id === ici && x.favori) ? '★ Dans tes favoris' : '☆ Ajouter aux favoris';
+}
+$('favori').onclick = () => { const l = lireTrajets(), x = l.find(y => y.id === cleTrajet(R.lieux)); if (x) { x.favori = !x.favori; ecrireTrajets(l); etat(x.favori ? 'Ajouté aux favoris, dans « Mes trajets ».' : 'Retiré des favoris.'); } };
+$('ordre').onclick = () => { R.inverse = !R.inverse; garder(); afficher(); };
+$('verrouiller').onclick = () => window.Acces.verrouiller();
+$('oublier').onclick = () => { if (confirm('Effacer les trajets, favoris et réglages de cet appareil, et redemander le code ?')) window.Acces.oublier(); };
+
 function demarrer() {
   const recu = lienRecu();
-  R = valider(recu || lire(localStorage.getItem(CLE)));
-  remplir();
+  R = valider(recu || lire(stock().getItem(CLE)));
+  if (!recu) R.vehicule = 'my25'; // toujours mon G6 à l'ouverture
+  remplir(); dessinerTrajets();
+  $('etatAcces').textContent = window.Acces.confiance() ? 'Cet appareil est de confiance : le code n’est pas redemandé. « Verrouiller » le redemandera, sans effacer tes trajets.' : 'Accès ponctuel : rien ne sera gardé ici après la fermeture de l’onglet.';
+  if (window.Acces.confiance() && navigator.storage && navigator.storage.persist) navigator.storage.persist(); // évite l'effacement automatique
   if (recu && R.lieux.every(Boolean)) { garder(); calculer(); }
 }
-demarrer();
-addEventListener('hashchange', () => { if (location.hash.startsWith('#t=')) demarrer(); });
+window.Acces.ouvrir().then(() => { carte.invalidateSize(); demarrer(); });
+addEventListener('hashchange', () => { if (window.Acces.estOuvert() && location.hash.startsWith('#t=')) demarrer(); });
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js');
 })();

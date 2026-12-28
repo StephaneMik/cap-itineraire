@@ -104,3 +104,12 @@ test('couleur selon la puissance, tarif et adresse connus pour chaque réseau', 
   for (const o of M.OPERATEURS) assert.ok(M.TARIFS[o.id], o.id);
   assert.ok(M.lireStations(require('../bornes-france.json'), M.OPERATEURS.map(o => o.id)).every(b => b.adresse));
 });
+test('autres voitures : consommation et durée de recharge conformes aux mesures', () => {
+  const doux = { temperature: 23, charge: 0 };
+  for (const [v, wh, min] of [['model3', 142, 27], ['ioniq5', 195, 18], ['scenic', 198, 40], ['r5', 170, 29], ['enyaq', 181, 28]]) {
+    entre(M.consommation('autoroute', 110, { ...doux, vehicule: v }), wh - 1, wh + 1);
+    entre(M.tempsCharge(10, 80, 999, { ...doux, vehicule: v }), min - 1.5, min + 1.5);
+  }
+  M.definir('perso', { nom: 'x', batterie: 60, masse: 1900, cda: 0.68, ref: [130, 220], max: 130 });
+  entre(M.consommation('autoroute', 130, { ...doux, vehicule: 'perso' }), 219, 221);
+});

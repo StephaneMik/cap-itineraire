@@ -66,3 +66,13 @@ details > label { margin-top: 10px; }
   body { display: block; height: auto; } #carte { height: 46dvh; } .ouverte .leaflet-control-container .leaflet-top { display: none; } #panneau { height: auto; border: 0; }
   input, select, label select, .u input { font-size: 16px; }
 }
+
+/* Accès, véhicule, trajets enregistrés */
+.verrouille #carte, .verrouille #panneau { display: none; }
+body.verrouille { display: grid; grid-template-columns: 1fr; place-items: center; height: 100dvh; }
+#acces { width: min(360px, 88vw); display: grid; gap: 14px; } #acces p { margin: 0; color: var(--red); min-height: 1.4em; } #code { font-size: 20px; letter-spacing: .08em; text-transform: uppercase; }
+.voiture { flex-direction: row; align-items: center; margin-bottom: 8px; } .voiture select { flex: 1; font-weight: 600; margin-left: 6px; }
+#autreVoiture { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--amber-l); color: var(--amber); padding: 8px 12px; border-radius: 8px; margin-bottom: 8px; } #autreVoiture button { color: var(--text); flex: none; }
+#perso { margin: 0 0 10px; } #trajets { margin-bottom: 8px; }
+.trajet { display: grid; grid-template-columns: 1fr auto auto auto; gap: 6px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); } .trajet .ouvrir { justify-content: flex-start; text-align: left; border: 0; background: none; padding: 4px 6px; display: block; } .trajet small { display: block; color: var(--muted); font-size: 13px; } .trajet button:not(.ouvrir) { padding: 4px; min-width: 40px; }
+#ordre { min-height: 36px; padding: 5px 12px; font-size: 14px; margin-bottom: 8px; }

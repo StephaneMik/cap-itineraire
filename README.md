@@ -8,10 +8,16 @@ Planificateur de trajets pour Xpeng G6 Performance. Application web installable 
 - État en direct des bornes en France : libres, occupées, hors service
 - % de batterie réglable à destination, en arrivant à chaque borne et en repartant
 - Arrêts proposés automatiquement ou choisis à la main ; ouverture dans Google Maps ou Waze (un arrêt à la fois), adresse à copier pour l'appli Xpeng
+- Autres voitures au choix (chiffres EV Database) ou à renseigner ; Xpeng G6 par défaut à chaque ouverture
+- Favoris et dix derniers trajets, ouverture dans ABRP
 - Passage d'un appareil à l'autre par un lien contenant le trajet
 
 Les réglages restent sur l'appareil. Les lieux saisis et le tracé sont envoyés aux services utilisés :
 Géoplateforme IGN (adresses, altitudes), Photon (adresses hors de France), OSRM (itinéraires), Overpass (bornes hors de France), OpenStreetMap (fond de carte).
+
+## Accès
+Un code est demandé sur chaque nouvel appareil ; un appareil de confiance ne le redemande pas. Nouveau code : `node outils/code.js`, puis
+publier `acces.js`. C'est un verrou d'usage : le code source est public, mais aucun trajet ni favori ne quitte l'appareil.
 
 ## Bornes
 Tarifs : repères par réseau hors abonnement (`TARIFS` dans `moteur.js`), à relire de temps en temps. Les logos appartiennent à leurs marques.

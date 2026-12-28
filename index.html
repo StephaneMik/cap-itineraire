@@ -10,11 +10,26 @@
 <link rel="stylesheet" href="vendor/leaflet.css">
 <link rel="stylesheet" href="styles.css">
 </head>
-<body>
+<body class="verrouille">
+<form id="acces" hidden>
+  <h1>Cap Itinéraire</h1>
+  <label>Code d’accès <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label>
+  <label class="case"><input id="confiance" type="checkbox"> Appareil de confiance : ne plus demander le code et garder mes trajets ici</label>
+  <button id="entrer" class="principal">Entrer</button>
+  <p id="accesMsg" role="alert"></p>
+</form>
 <div id="carte" aria-label="Carte du trajet"></div>
 <main id="panneau">
-  <header><h1>Cap Itinéraire</h1><span>Xpeng G6 Performance</span></header>
+  <header><h1>Cap Itinéraire</h1></header>
   <form id="form" autocomplete="off">
+    <label class="voiture">Véhicule <select id="vehicule"></select></label>
+    <div id="autreVoiture" hidden><span></span><button type="button" id="retourG6">Revenir à mon G6</button></div>
+    <div id="perso" class="grille" hidden>
+      <label>Batterie utile <span class="u"><input id="pBatterie" type="number" min="15" max="150" step="0.5"> kWh</span></label>
+      <label>Consommation à 130 km/h <span class="u"><input id="pConso" type="number" min="10" max="45" step="0.1"> kWh/100</span></label>
+      <label>Puissance de charge maximale <span class="u"><input id="pKw" type="number" min="20" max="500" step="5"> kW</span></label>
+    </div>
+    <details id="trajets"><summary>Mes trajets</summary><div id="listeTrajets"></div></details>
     <div id="lieux"></div>
     <div class="ligne"><button type="button" id="ajout-etape">+ Étape</button><button type="button" id="inverser">Inverser</button><button type="button" id="position">Partir d’ici</button></div>
     <button id="calculer" class="principal">Calculer l’itinéraire</button>
@@ -24,6 +39,7 @@
       <div id="synthese"></div>
       <div id="deroule"></div>
       <div class="ligne"><button type="button" id="auto" class="principal">Proposer les arrêts</button><button type="button" id="vider">Tout décocher</button></div>
+      <div class="ligne"><button type="button" id="favori">☆ Ajouter aux favoris</button><a id="abrp" class="bouton" target="_blank" rel="noopener">Ouvrir dans ABRP</a></div>
       <div class="ligne"><a id="gmaps" class="bouton" target="_blank" rel="noopener">Tout le trajet dans Google Maps</a><a id="waze" class="bouton" target="_blank" rel="noopener">Waze</a><button type="button" id="partager">Envoyer à mon autre appareil</button></div>
     </section>
     <details open><summary>Vitesses et conditions</summary>
@@ -50,7 +66,7 @@
         <label>Distance maximale de la route <select id="rayon"><option value="2">2 km</option><option value="5">5 km</option><option value="10">10 km</option><option value="20">20 km</option></select></label>
       </div>
     </details>
-    <details><summary>Ma voiture</summary>
+    <details><summary>Caler la consommation</summary>
       <label>Correction de consommation <span class="u"><input id="correction" type="number" min="-40" max="60" step="1"> %</span></label>
       <p class="note">Pour caler l’application sur ta voiture : roule un moment à vitesse stable, puis saisis ce qu’affiche l’ordinateur de bord. La température utilisée est celle indiquée plus haut.</p>
       <div class="grille">
@@ -59,10 +75,15 @@
       </div>
       <button type="button" id="caler">Calculer la correction</button>
     </details>
+    <details><summary>Accès et appareil</summary>
+      <p class="note" id="etatAcces"></p>
+      <div class="ligne"><button type="button" id="verrouiller">Verrouiller</button><button type="button" id="oublier">Retirer cet appareil</button></div>
+    </details>
   </form>
   <section id="liste" hidden>
     <h2>Bornes sur le trajet</h2>
     <div class="direct"><span id="direct" role="status"></span><button type="button" id="actualiser">Actualiser l’état</button></div>
+    <button type="button" id="ordre"></button>
     <div id="bornes"></div>
     <p class="note" id="sources"></p>
   </section>
@@ -70,6 +91,7 @@
 <script src="vendor/leaflet.js"></script>
 <script src="moteur.js"></script>
 <script src="services.js"></script>
+<script src="acces.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

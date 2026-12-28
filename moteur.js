@@ -6,11 +6,20 @@ const R = 6371008.8, RAD = Math.PI / 180, G = 9.81;
 /* Batterie utile (kWh) et courbe de recharge approchée [niveau %, kW].
    Courbe calée sur la durée 10-80 % annoncée (environ 12 min). */
 const VEHICULES = {
-  my25: { nom: 'G6 Performance (80,8 kWh)', batterie: 80, masse: 2300,
+  my25: { nom: 'Xpeng G6 Performance', batterie: 80, masse: 2300,
     courbe: [[0, 250], [8, 400], [15, 440], [35, 390], [50, 310], [65, 230], [80, 140], [90, 70], [100, 12]] },
 };
+/* Autres voitures. Batterie utile, Wh/km à 110 km/h par temps doux et minutes de 10 à 80 % : EV Database.
+   Masse et résistance à l'air (cda) approchées ; la courbe de recharge est une forme type ajustée à ces minutes. */
+const AUTRES = {
+  model3: ['Tesla Model 3 Grande Autonomie', 75, 1750, 0.5, 142, 250, 27], modely: ['Tesla Model Y Grande Autonomie', 75, 1920, 0.6, 176, 250, 27],
+  scenic: ['Renault Scenic E-Tech 87 kWh', 87, 1850, 0.7, 198, 150, 40], megane: ['Renault Mégane E-Tech 60 kWh', 60, 1640, 0.66, 167, 129, 33],
+  r5: ['Renault 5 E-Tech 52 kWh', 52, 1450, 0.66, 170, 100, 29], e3008: ['Peugeot e-3008 73 kWh', 73, 2110, 0.72, 209, 160, 36],
+  ioniq5: ['Hyundai Ioniq 5 84 kWh', 80, 2150, 0.75, 195, 260, 18], enyaq: ['Skoda Enyaq 85', 77, 2120, 0.68, 181, 135, 28],
+  ev3: ['Kia EV3 81 kWh', 78, 1950, 0.7, 193, 128, 33],
+};
 const TYPES = ['autoroute', 'voieRapide', 'nationale', 'departementale', 'ville'];
-const CDA = 0.657, CRR = 0.009, RENDEMENT = 0.86, REGEN = 0.7;
+const CRR = 0.009, RENDEMENT = 0.86, REGEN = 0.7;
 const ARRETS = { autoroute: 0, voieRapide: 0, nationale: 5, departementale: 12, ville: 35 }; // Wh/km perdus en relances
 
 function distance(a, b) { // [lon, lat], en mètres
@@ -25,9 +34,9 @@ function consommation(type, vitesse, c) {
   const masse = VEHICULES[c.vehicule].masse + (c.charge || 0);
   const air = 353 / (273.15 + t);
   const roul = masse * G * CRR * (1 + 0.006 * Math.max(0, 20 - t)) * (c.pluie ? 1.15 : 1);
-  const aero = 0.5 * air * CDA * v * v;
+  const aero = 0.5 * air * (VEHICULES[c.vehicule].cda || 0.657) * v * v;
   const aux = t < 20 ? Math.min(4.5, 0.4 + 0.11 * (20 - t)) : 0.4 + 0.08 * Math.max(0, t - 24);
-  return ((aero + roul) / 3.6 / RENDEMENT + ARRETS[type] + aux * 1000 / (v * 3.6)) * (c.correction || 1);
+  return ((aero + roul) / 3.6 / RENDEMENT + ARRETS[type] + aux * 1000 / (v * 3.6)) * (VEHICULES[c.vehicule].echelle || 1) * (c.correction || 1);
 }
 
 /* vitesse : vitesse libre estimée par le service d'itinéraire, en km/h */
@@ -136,6 +145,20 @@ function tempsCharge(a, b, kw, c) {
   }
   return h * 60;
 }
+
+/* Ajoute une voiture : ref = [km/h, Wh/km mesurés], max = kW, minutes = 10 à 80 % (facultatif) */
+const FORME = [[0, 0.6], [8, 0.95], [30, 1], [50, 0.8], [65, 0.6], [80, 0.4], [90, 0.25], [100, 0.06]];
+function definir(id, { nom, batterie, masse, cda, ref, max, minutes }) {
+  const v = VEHICULES[id] = { nom, batterie, masse, cda, echelle: 1 }, doux = { vehicule: id, temperature: 23 };
+  v.echelle = ref[1] / consommation('autoroute', ref[0], doux);
+  const courbe = k => FORME.map(([s, f]) => [s, Math.min(max, f * k)]);
+  v.courbe = courbe(max);
+  if (minutes) {
+    let a = max * 0.3, b = max * 4;
+    for (let i = 0; i < 30; i++) { const m = (a + b) / 2; v.courbe = courbe(m); if (tempsCharge(10, 80, 999, doux) > minutes) a = m; else b = m; }
+  }
+}
+for (const [id, [nom, batterie, masse, cda, wh, max, minutes]] of Object.entries(AUTRES)) definir(id, { nom, batterie, masse, cda, ref: [110, wh], max, minutes });
 
 const ARRET_FIXE = 5; // min : se garer, brancher, payer
 
@@ -302,7 +325,7 @@ function etatStation(b, direct) {
   return r;
 }
 
-root.Moteur = { TARIFS, TARIFS_DATE, couleur, VEHICULES, TYPES, OPERATEURS, ARRET_FIXE, distance, consommation, typeRoute, lireTrajet, echantillon,
+root.Moteur = { definir, TARIFS, TARIFS_DATE, couleur, VEHICULES, TYPES, OPERATEURS, ARRET_FIXE, distance, consommation, typeRoute, lireTrajet, echantillon,
   pointAu, indiceAu, interp, profil, projeter, tempsCharge, besoin, simuler, planAuto, kilowatts, lireBornes, lireStations, lireDirect, etatStation };
 if (typeof module !== 'undefined') module.exports = root.Moteur;
 })(typeof window !== 'undefined' ? window : globalThis);
