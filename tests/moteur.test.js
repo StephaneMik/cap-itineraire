@@ -113,3 +113,15 @@ test('autres voitures : consommation et durée de recharge conformes aux mesures
   M.definir('perso', { nom: 'x', batterie: 60, masse: 1900, cda: 0.68, ref: [130, 220], max: 130 });
   entre(M.consommation('autoroute', 130, { ...doux, vehicule: 'perso' }), 219, 221);
 });
+test('circulation : retards placés au bon endroit, total respecté', () => {
+  const tr = ligne(100), base = M.profil(tr, null, C), p = M.profil(tr, null, C, { retard: 20, incidents: [{ km0: 50, km1: 60, min: 15 }] });
+  const d = k => (M.interp(p.km, p.heures, k) - M.interp(base.km, base.heures, k)) * 60;
+  entre(d(100), 19.9, 20.1); entre(d(49), 2, 3); entre(d(61), 17.5, 18.5);
+});
+test('trajet restant, tracés différents et batterie estimée', () => {
+  const tr = ligne(300), r = M.restant(tr, 100);
+  entre(r.km.at(-1), 199, 201); assert.equal(r.types[0], null); assert.equal(r.types.length, r.pts.length);
+  assert.equal(M.horsTrace(r, tr), 0); assert.ok(M.horsTrace({ ...tr, pts: tr.pts.map(q => [q[0] + 0.1, q[1]]) }, tr) > 0.9);
+  const pr = M.profil(tr, null, C), s = M.simuler(pr, [{ km: 200, kw: 300, cible: 70 }], C);
+  entre(M.socAu(pr, s.arrets, C, 0), 89.9, 90); entre(M.socAu(pr, s.arrets, C, 300) - s.socFinal, -0.1, 0.1);
+});

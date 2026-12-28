@@ -31,14 +31,17 @@
     </div>
     <details id="trajets"><summary>Mes trajets</summary><div id="listeTrajets"></div></details>
     <div id="lieux"></div>
+    <label class="voiture">Départ prévu <input id="depart" type="datetime-local"></label>
     <div class="ligne"><button type="button" id="ajout-etape">+ Étape</button><button type="button" id="inverser">Inverser</button><button type="button" id="position">Partir d’ici</button></div>
     <button id="calculer" class="principal">Calculer l’itinéraire</button>
     <p id="etat" role="status" hidden></p>
+    <div id="suivi" role="status" hidden></div>
     <section id="resultats" hidden>
       <div id="variantes"></div>
       <div id="synthese"></div>
       <div id="deroule"></div>
       <div class="ligne"><button type="button" id="auto" class="principal">Proposer les arrêts</button><button type="button" id="vider">Tout décocher</button></div>
+      <div class="ligne"><button type="button" id="suivre">Démarrer le suivi en route</button></div>
       <div class="ligne"><button type="button" id="favori">☆ Ajouter aux favoris</button><a id="abrp" class="bouton" target="_blank" rel="noopener">Ouvrir dans ABRP</a></div>
       <div class="ligne"><a id="gmaps" class="bouton" target="_blank" rel="noopener">Tout le trajet dans Google Maps</a><a id="waze" class="bouton" target="_blank" rel="noopener">Waze</a><button type="button" id="partager">Envoyer à mon autre appareil</button></div>
     </section>
@@ -74,6 +77,11 @@
         <label>Consommation lue <span class="u"><input id="mesC" type="number" min="8" max="50" step="0.1"> kWh/100</span></label>
       </div>
       <button type="button" id="caler">Calculer la correction</button>
+    </details>
+    <details id="circulation"><summary>Circulation</summary>
+      <p class="note">Bouchons, accidents et travaux viennent de TomTom. Il faut une clé personnelle, gratuite, à créer sur <a href="https://developer.tomtom.com/" target="_blank" rel="noopener">developer.tomtom.com</a>. Elle reste sur cet appareil.</p>
+      <label>Clé TomTom <input id="cleTomtom" type="password" autocomplete="off" spellcheck="false"></label>
+      <div class="ligne"><button type="button" id="testerCle">Enregistrer et tester</button></div>
     </details>
     <details><summary>Accès et appareil</summary>
       <p class="note" id="etatAcces"></p>

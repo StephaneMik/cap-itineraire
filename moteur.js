@@ -78,6 +78,23 @@ function lireTrajet(route) {
   return { pts, km, types };
 }
 
+/* Ligne simple { pts, km } à partir de points [lon, lat] */
+function ligne(pts) {
+  const km = [0];
+  for (let i = 1; i < pts.length; i++) km.push(km[i - 1] + distance(pts[i - 1], pts[i]) / 1000);
+  return { pts, km };
+}
+/* Part (0 à 1) du trajet a située à plus de `ecart` mètres du trajet b */
+function horsTrace(a, b, ecart = 300) {
+  const e = echantillon(a, 200);
+  return e.filter(q => projeter(b, q.p).ecart > ecart).length / e.length;
+}
+/* Fin du trajet à partir du kilomètre x */
+function restant(tr, x) {
+  const i = Math.min(indiceAu(tr.km, x), tr.pts.length - 2);
+  return { pts: tr.pts.slice(i), km: tr.km.slice(i).map(k => k - tr.km[i]), types: [null, ...tr.types.slice(i + 1)] };
+}
+
 /* Points régulièrement espacés, pour demander les altitudes. */
 function echantillon(tr, max) {
   const total = tr.km[tr.km.length - 1], n = Math.max(2, Math.min(max, Math.ceil(total) + 1));
@@ -98,8 +115,9 @@ function interp(xs, ys, x) {
 function pointAu(tr, x) { return tr.pts[indiceAu(tr.km, x)]; }
 
 /* Cumuls d'énergie (kWh) et de durée (h) le long du trajet.
-   relief : [{ km, alt }] ou null ; c.vitesses : km/h par type de route */
-function profil(tr, relief, c) {
+   relief : [{ km, alt }] ou null ; c.vitesses : km/h par type de route ;
+   trafic : { retard (min), incidents: [{ km0, km1, min }] } ou null */
+function profil(tr, relief, c, trafic) {
   const wh = {}, parType = {};
   TYPES.forEach(t => { wh[t] = consommation(t, c.vitesses[t], c); parType[t] = 0; });
   const masse = VEHICULES[c.vehicule].masse + (c.charge || 0);
@@ -116,6 +134,16 @@ function profil(tr, relief, c) {
     const d = tr.km[i] - tr.km[i - 1], t = tr.types[i];
     e += d * wh[t] / 1000; h += d / c.vitesses[t]; parType[t] += d;
     energie.push(e + interp(kr, er, tr.km[i])); heures.push(h);
+  }
+  if (trafic && trafic.retard > 0) {
+    // Chaque ralentissement compte à sa place ; le reste du retard est réparti sur tout le trajet.
+    const total = tr.km[tr.km.length - 1], somme = trafic.incidents.reduce((a, x) => a + x.min, 0);
+    const k = somme > trafic.retard ? trafic.retard / somme : 1, reste = Math.max(0, trafic.retard - somme);
+    for (let i = 1; i < heures.length; i++) {
+      let m = reste * tr.km[i] / total;
+      for (const x of trafic.incidents) m += k * x.min * Math.max(0, Math.min(1, (tr.km[i] - x.km0) / Math.max(0.1, x.km1 - x.km0)));
+      heures[i] += m / 60;
+    }
   }
   return { energie, heures, parType, wh, montee, km: tr.km, total: tr.km[tr.km.length - 1] };
 }
@@ -198,6 +226,13 @@ function simuler(pr, choisies, c) {
   }
   if (soc < c.socArrivee - 0.05) ok = false;
   return { arrets, socFinal: soc, minutes, charge, detour, kmDetour, kwh, ok };
+}
+
+/* Niveau de batterie estimé au kilomètre x, d'après les arrêts simulés */
+function socAu(pr, arrets, c, x) {
+  const d = [...arrets].reverse().find(a => a.borne.km <= x), E = k => interp(pr.km, pr.energie, k);
+  const demi = d ? Math.max(0, d.borne.detourKm || 0) / 2 * pr.wh.departementale / 1000 : 0;
+  return Math.max(0, (d ? d.depart : c.socDepart) - (E(x) - E(d ? d.borne.km : 0) + demi) / VEHICULES[c.vehicule].batterie * 100);
 }
 
 /* Meilleure suite d'arrêts (durée totale minimale), ou null si aucune ne convient.
@@ -325,7 +360,7 @@ function etatStation(b, direct) {
   return r;
 }
 
-root.Moteur = { definir, TARIFS, TARIFS_DATE, couleur, VEHICULES, TYPES, OPERATEURS, ARRET_FIXE, distance, consommation, typeRoute, lireTrajet, echantillon,
+root.Moteur = { ligne, horsTrace, restant, socAu, definir, TARIFS, TARIFS_DATE, couleur, VEHICULES, TYPES, OPERATEURS, ARRET_FIXE, distance, consommation, typeRoute, lireTrajet, echantillon,
   pointAu, indiceAu, interp, profil, projeter, tempsCharge, besoin, simuler, planAuto, kilowatts, lireBornes, lireStations, lireDirect, etatStation };
 if (typeof module !== 'undefined') module.exports = root.Moteur;
 })(typeof window !== 'undefined' ? window : globalThis);

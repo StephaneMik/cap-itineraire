@@ -57,6 +57,76 @@ function itineraires(points) {
   });
 }
 
+/* ---- Variantes ---- */
+function decoder(s) { // tracé compressé de Valhalla -> [[lon, lat], …]
+  const r = []; let i = 0, a = 0, o = 0;
+  const lu = () => { let b, n = 0, v = 0; do { b = s.charCodeAt(i++) - 63; v |= (b & 31) << n; n += 5; } while (b >= 32); return v & 1 ? ~(v >> 1) : v >> 1; };
+  while (i < s.length) { a += lu(); o += lu(); r.push([o / 1e6, a / 1e6]); }
+  return r;
+}
+async function valhalla(points, options) {
+  const r = await json('https://valhalla1.openstreetmap.de/route', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ locations: points.map(p => ({ lon: p[0], lat: p[1] })), costing: 'auto', units: 'kilometers', ...options }) }, 40000);
+  return [r.trip, ...(r.alternates || []).map(x => x.trip)].map(t => ({ pts: t.legs.flatMap(l => decoder(l.shape)), heures: t.summary.time / 3600, peage: !!t.summary.has_toll }));
+}
+/* Refait un tracé avec OSRM, pour connaître le type de chaque route. null si le résultat s'écarte du tracé demandé. */
+async function parTrace(pts) {
+  const l = M.ligne(pts), total = l.km[l.km.length - 1], n = Math.min(90, Math.max(4, Math.round(total / 4)));
+  const via = Array.from({ length: n }, (_, i) => M.pointAu(l, total * (i + 1) / (n + 1)));
+  const c = [pts[0], ...via, pts[pts.length - 1]].map(p => p[0].toFixed(6) + ',' + p[1].toFixed(6)).join(';');
+  const r = await premier(OSRM, async b => {
+    const x = await json(`${b}/route/v1/driving/${c}?overview=false&steps=true&geometries=geojson&annotations=speed&continue_straight=true`, {}, 40000);
+    if (x.code !== 'Ok') throw new Error(x.message || x.code);
+    return x.routes[0];
+  });
+  const tr = M.lireTrajet(r);
+  return Math.abs(tr.km[tr.km.length - 1] / total - 1) < 0.015 && M.horsTrace(tr, l) < 0.02 && M.horsTrace(l, tr) < 0.02 ? r : null;
+}
+/* Complète `deja` ([{ tr }]) jusqu'à trois trajets vraiment différents, dont un sans péage s'il existe. */
+async function variantes(points, deja, ajouter) {
+  const [libres, gratuit] = await Promise.all([
+    points.length === 2 ? valhalla(points, { alternates: 2 }).catch(() => []) : [],
+    valhalla(points, { costing_options: { auto: { use_tolls: 0 } } }).catch(() => [])]);
+  const lignes = deja.map(r => r.tr), base = libres[0] ? libres[0].heures : Infinity;
+  const nouveau = v => { const l = M.ligne(v.pts); return !lignes.some(x => M.horsTrace(l, x) < 0.12); };
+  const essayer = async (v, infos) => {
+    if (!nouveau(v)) return false;
+    const r = await parTrace(v.pts).catch(() => null); if (!r) return false;
+    lignes.push(ajouter(r, infos)); await pause(600); return true;
+  };
+  // Le premier trajet peut déjà être sans péage : Valhalla renvoie alors le même.
+  const g = gratuit[0] && !gratuit[0].peage ? gratuit[0] : null, place = g && nouveau(g) ? 1 : 0;
+  for (const v of libres) { if (lignes.length >= 3 - place) break; if (v.heures <= base * 1.3) await essayer(v, {}); }
+  if (place) await essayer(g, { sansPeage: true });
+}
+
+/* ---- Circulation : TomTom, avec la clé gratuite de l'utilisateur (gardée sur son appareil) ---- */
+const CAUSES = { 1: 'bouchon', 2: 'accident', 3: 'travaux' }, CATEGORIES = { JAM: 'bouchon', ROAD_WORK: 'travaux', ROAD_CLOSURE: 'route fermée' };
+async function tomtom(cle, points, { corps, depart } = {}) {
+  const q = new URLSearchParams({ key: cle, traffic: 'true', travelMode: 'car', routeType: 'fastest', computeTravelTimeFor: 'all', sectionType: 'traffic', departAt: depart ? new Date(depart).toISOString().slice(0, 19) + 'Z' : 'now' });
+  const u = `https://api.tomtom.com/routing/1/calculateRoute/${points.map(p => p[1].toFixed(6) + ',' + p[0].toFixed(6)).join(':')}/json?${q}`;
+  let r;
+  try { r = await json(u, corps ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corps) } : {}, 30000); }
+  catch (e) { throw new Error(/40[13]/.test(e.message) ? 'clé TomTom refusée' : /429/.test(e.message) ? 'quota TomTom atteint' : 'service de circulation indisponible'); }
+  const x = r.routes && r.routes[0]; if (!x) throw new Error('réponse de circulation vide');
+  const pts = x.legs.flatMap(l => l.points.map(p => [p.longitude, p.latitude])), s = x.summary;
+  const retard = Math.max(0, s.noTrafficTravelTimeInSeconds != null ? s.travelTimeInSeconds - s.noTrafficTravelTimeInSeconds : s.trafficDelayInSeconds || 0) / 60;
+  const incidents = (x.sections || []).filter(z => z.sectionType === 'TRAFFIC').map(z => {
+    const causes = ((z.tec && z.tec.causes) || []).map(y => y.mainCauseCode), code = causes.includes(2) ? 2 : causes.find(y => CAUSES[y]);
+    return { a: pts[z.startPointIndex], b: pts[z.endPointIndex], min: (z.delayInSeconds || 0) / 60, cause: CAUSES[code] || CATEGORIES[z.simpleCategory] || 'ralentissement' };
+  }).filter(z => z.a && z.b);
+  return { pts, minutes: s.travelTimeInSeconds / 60, retard, incidents, lu: Date.now() };
+}
+/* Circulation sur un trajet donné, que TomTom reconstruit à partir de ses points */
+async function trafic(cle, tr, depart) {
+  const total = tr.km[tr.km.length - 1], n = Math.max(2, Math.min(1500, Math.ceil(total / 0.4)));
+  const p = Array.from({ length: n }, (_, i) => M.pointAu(tr, total * i / (n - 1)));
+  const r = await tomtom(cle, [p[0], p[n - 1]], { depart, corps: { supportingPoints: p.map(x => ({ latitude: +x[1].toFixed(6), longitude: +x[0].toFixed(6) })) } });
+  if (M.horsTrace(M.ligne(r.pts), tr, 500) > 0.1) throw new Error('circulation non lue sur ce tracé');
+  r.incidents = r.incidents.map(z => { const [a, b] = [M.projeter(tr, z.a).km, M.projeter(tr, z.b).km].sort((x, y) => x - y); return { ...z, km0: a, km1: b }; }).filter(z => z.min >= 0.5 || z.cause === 'route fermée');
+  return r;
+}
+
 /* Relief IGN ; null si indisponible (le calcul se fait alors à plat). */
 async function altitudes(ech) {
   try {
@@ -148,5 +218,5 @@ async function detours(tr, liste, suivi) {
     await pause(1000);
   }
 }
-return { chercher, itineraires, altitudes, bornesFrance, bornesOSM, commune, direct, detours };
+return { variantes, parTrace, tomtom, trafic, chercher, itineraires, altitudes, bornesFrance, bornesOSM, commune, direct, detours };
 })();
