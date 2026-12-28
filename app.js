@@ -197,6 +197,7 @@ $('form').onsubmit = async e => {
   const i = R.lieux.findIndex(l => !l);
   if (i >= 0) { etat('Choisis chaque lieu dans la liste proposée pendant la saisie.', true); $('lieu' + i).focus(); return; }
   if (suivi) arreterSuivi();
+  oublierSuivi(); $('suivi').hidden = true;
   garder(); await calculer();
 };
 let replie = false;
@@ -349,7 +350,7 @@ for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { touche =
 function veiller() {
   clearInterval(minuteur); minuteur = null;
   if (suivi) { clearInterval(suivi.minuteur); suivi.minuteur = null; }
-  if (document.hidden) return;
+  if (document.hidden) return noterSuivi();
   minuteur = setInterval(() => { if (!suivi && Date.now() - touche < INACTIF_MS) actualiser(RELEVE_MS - 60000); }, RELEVE_MS);
   if (suivi) suivi.minuteur = setInterval(pointer, SUIVI_MS);
 }
@@ -360,15 +361,30 @@ document.addEventListener('visibilitychange', () => {
   if (suivi) { garderEcran(); pointer(); } else actualiser(RELEVE_MS - 60000);
 });
 
-function proposer(souci) {
-  const r = routes[actif], pr = profil(r);
+function candidates(r, pr) {
   // L'état lu maintenant ne dit rien d'un passage dans plus de 3 h : un parking fermé ce soir sera rouvert demain.
   const dans = b => ((departPrevu() || Date.now()) - Date.now()) / 36e5 + M.interp(pr.km, pr.heures, b.km);
   const ecartee = b => b.etat && b.etat.enPanne && (dans(b) < 3 || Date.now() - b.etat.maj > 864e5);
   // Stations en panne écartées. Réseau d'appoint, station pleine atteinte dans les 2 h ou points HS : retenus seulement si le gain dépasse le malus.
-  const cand = visibles(r).filter(b => b.kw >= R.kwMin && !ecartee(b)).map(b => ({ ...b,
+  return visibles(r).filter(b => b.kw >= R.kwMin && !ecartee(b)).map(b => ({ ...b,
     malus: (R.appoint.includes(b.op) ? MALUS : 0) + (b.etat && b.etat.occupes && !b.etat.libres && dans(b) < 2 ? MALUS : 0) + (b.etat ? 10 * b.etat.hs / b.etat.total : 0) }));
-  const plan = M.planAuto(pr, cand, conditions());
+}
+/* Un niveau a été changé à l'arrêt `id` : les arrêts jusqu'à lui restent, ainsi que ceux cochés à la main ; la suite est replanifiée.
+   Charger plus, c'est vouloir s'arrêter moins : un arrêt de plus doit faire gagner au moins 15 min. */
+function replanifier(id) {
+  const r = routes[actif], pr = profil(r), km = r.bornes.find(b => b.id === id).km, avant = choisies(r);
+  const garde = avant.filter(b => b.km <= km || b.voulu), ids = new Set(garde.map(b => b.id));
+  const plan = M.planAuto(pr, [...garde.map(b => ({ ...b, impose: true })), ...candidates(r, pr).filter(b => b.km > km && !ids.has(b.id)).map(b => ({ ...b, ...choix.get(b.id) }))], { ...conditions(), malusArret: MALUS });
+  if (!plan) { afficher(); return etat('Avec ce niveau, aucune suite d’arrêts ne convient : les arrêts n’ont pas été changés.', true); }
+  const pris = new Map(plan.map(b => [b.id, choix.get(b.id) || AUTO()]));
+  choix.clear(); pris.forEach((v, k) => choix.set(k, v));
+  afficher();
+  const noms = l => l.map(b => b.nom).join(', '), moins = avant.filter(b => !choix.has(b.id)), plus = plan.filter(b => !avant.some(a => a.id === b.id));
+  const bilan = moins.length || plus.length ? '' : plan.filter(b => b.km > km).length ? 'Itinéraire recalculé : les arrêts suivants restent utiles.' : 'Itinéraire recalculé.';
+  etat([moins.length && `Arrêt${moins.length > 1 ? 's' : ''} retiré${moins.length > 1 ? 's' : ''} : ${noms(moins)}.`, plus.length && `Ajouté${plus.length > 1 ? 's' : ''} : ${noms(plus)}.`].filter(Boolean).join(' ') || bilan);
+}
+function proposer(souci) {
+  const r = routes[actif], pr = profil(r), plan = M.planAuto(pr, candidates(r, pr), conditions());
   choix.clear();
   if (plan) plan.forEach(b => choix.set(b.id, AUTO()));
   afficher();
@@ -377,7 +393,7 @@ function proposer(souci) {
 }
 $('auto').onclick = () => proposer();
 $('vider').onclick = () => { choix.clear(); afficher(); };
-function basculer(id) { choix.has(id) ? choix.delete(id) : choix.set(id, AUTO()); etat(''); afficher(); }
+function basculer(id) { choix.has(id) ? choix.delete(id) : choix.set(id, { ...AUTO(), voulu: true }); etat(''); afficher(); }
 
 /* ---- Affichage ---- */
 const calqueTrafic = L.layerGroup().addTo(carte);
@@ -487,7 +503,7 @@ function afficher() {
       <div class="cibles"><label class="cible">Arriver avec au moins <select data-k="min"><option value="">${R.socMin} % (réglage)</option>${opts([5, 10, 15, 20, 25, 30, 40, 50], b.min)}</select></label>
       <label class="cible">Repartir avec <select data-k="cible"><option value="">le nécessaire</option>${opts([30, 40, 50, 60, 70, 80, 90, 100], b.cible)}</select></label></div>`);
     liens(e, b.p, () => adresse(b));
-    e.querySelectorAll('select').forEach(x => { x.onchange = () => { choix.get(b.id)[x.dataset.k] = x.value ? +x.value : null; afficher(); }; });
+    e.querySelectorAll('select').forEach(x => { x.onchange = () => { choix.get(b.id)[x.dataset.k] = x.value ? +x.value : null; $('auto').disabled ? afficher() : replanifier(b.id); }; });
   });
   etapes(Infinity);
   const fin = R.lieux[R.lieux.length - 1], liFin = li(`<b>${esc(fin?.nom ?? 'Arrivée')}</b><p class="note">Arrivée à ${nb(Math.max(0, s.socFinal))} %, après ${duree(s.minutes)}</p>`);
@@ -561,8 +577,33 @@ function panneauSuivi(html, alarme, boutons = []) {
   [...boutons, ['Arrêter le suivi', arreterSuivi]].forEach(([t, f], i) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; if (boutons.length && !i) b.className = 'principal'; b.onclick = f; l.append(b); });
   d.append(l);
 }
+/* Suivi en cours, noté pour le reprendre si Android a déchargé l'application pendant qu'une autre était à l'écran. */
+const CLE_S = 'itineraire-suivi', REPRISE_MS = 12 * 36e5;
+function noterSuivi() {
+  const r = routes[actif]; if (!suivi || !r) return;
+  try { stock().setItem(CLE_S, JSON.stringify({ date: Date.now(), avant: suivi.avant, vehicule: R.vehicule, lieux: R.lieux, socDepart: R.socDepart, enRoute: !!r.enRoute, longueur: r.tr.km[r.tr.km.length - 1], arrets: [...choix].map(([k, v]) => [k, v.cible, v.min]) })); } catch { /* stockage plein */ }
+}
+const oublierSuivi = () => stock().removeItem(CLE_S);
+function proposerReprise() {
+  const x = lire(stock().getItem(CLE_S)); if (!x) return;
+  if (!(Date.now() - x.date < REPRISE_MS) || !Array.isArray(x.lieux) || x.lieux.length < 2 || !x.lieux.every(l => l && Array.isArray(l.p)) || !x.avant) return oublierSuivi();
+  const d = $('suivi'); d.hidden = false; d.innerHTML = `<p><b>Suivi en pause vers ${esc(x.lieux[x.lieux.length - 1].nom)}</b>, depuis ${heure(x.date)}.</p><div class="liens"><button type="button" class="principal">Reprendre</button><button type="button">Terminer</button></div>`;
+  const [oui, non] = d.querySelectorAll('button');
+  non.onclick = () => { oublierSuivi(); d.hidden = true; };
+  oui.onclick = async () => {
+    const reglages = valider({ ...R, lieux: x.lieux, socDepart: x.socDepart, vehicule: x.vehicule });
+    suivi = { avant: x.avant, occupe: true }; const s = suivi; R = reglages; remplir(); $('suivre').hidden = true;
+    panneauSuivi('<p>Reprise du trajet…</p>'); arretsLien = Array.isArray(x.arrets) ? x.arrets : null;
+    await calculer(x.longueur);
+    if (suivi !== s) return;
+    s.occupe = false;
+    if (!routes[actif]) return panneauSuivi('<p>Le trajet n’a pas pu être rechargé. Vérifie ta connexion, puis rouvre l’application.</p>', true);
+    routes[actif].enRoute = x.enRoute; garderEcran(); veiller(); pointer();
+  };
+}
 function arreterSuivi() {
   if (!suivi) return;
+  oublierSuivi();
   clearInterval(suivi.minuteur); if (suivi.ecran) suivi.ecran.release().catch(() => {});
   Object.assign(R, suivi.avant); suivi.moi && suivi.moi.remove(); suivi = null; $('suivi').hidden = true; $('suivre').hidden = false; remplir(); garder();
   if (routes[actif] && routes[actif].enRoute) { // tronçon calculé en route : il ne doit pas remplacer le trajet complet
@@ -573,16 +614,20 @@ function arreterSuivi() {
 $('suivre').onclick = async () => {
   if (!cleTT()) { $('circulation').open = true; $('cleTomtom').focus(); return etat('Le suivi a besoin de la circulation : ajoute d’abord ta clé TomTom.', true); }
   if (!navigator.geolocation) return etat('La position n’est pas disponible sur cet appareil.', true);
+  if (!routes[actif]) return;
   suivi = { avant: { lieux: R.lieux, socDepart: R.socDepart } }; $('suivre').hidden = true; $('depart').value = '';
   panneauSuivi('<p>Recherche de ta position…</p>'); garderEcran();
-  veiller();
+  veiller(); noterSuivi();
   pointer();
 };
 async function pointer() {
   const s = suivi, r = routes[actif]; if (!s || !r || s.occupe || document.hidden) return;
   s.occupe = true;
   try {
-    const p = await positionActuelle(), pj = M.projeter(r.tr, p), c = conditions(), pr = profil(r), sim = M.simuler(pr, choisies(r), c);
+    const p = await positionActuelle(); if (suivi !== s) return;
+    if (M.distance(p, R.lieux[R.lieux.length - 1].p) < 500) { arreterSuivi(); return etat('Tu es arrivé : le suivi est terminé, plus rien ne tourne.'); }
+    noterSuivi();
+    const pj = M.projeter(r.tr, p), c = conditions(), pr = profil(r), sim = M.simuler(pr, choisies(r), c);
     if (suivi !== s) return;
     if (s.moi) s.moi.setLatLng(ll(p)); else s.moi = L.circleMarker(ll(p), { radius: 9, color: '#fff', weight: 3, fillColor: '#1F5FBF', fillOpacity: 1 }).addTo(carte);
     const soc = Math.round(M.socAu(pr, sim.arrets, c, pj.km)), fin = R.lieux[R.lieux.length - 1];
@@ -696,7 +741,7 @@ function demarrer() {
   remplir(); dessinerTrajets(); $('cleTomtom').value = cleTT();
   $('etatAcces').textContent = window.Acces.confiance() ? 'Cet appareil est de confiance : le code n’est pas redemandé. « Verrouiller » le redemandera, sans effacer tes trajets.' : 'Accès ponctuel : rien ne sera gardé ici après la fermeture de l’onglet.';
   if (window.Acces.confiance() && navigator.storage && navigator.storage.persist) navigator.storage.persist(); // évite l'effacement automatique
-  if (recu && R.lieux.every(Boolean)) { garder(); calculer(); }
+  if (recu && R.lieux.every(Boolean)) { garder(); calculer(); } else proposerReprise();
 }
 window.Acces.ouvrir().then(() => { carte.invalidateSize(); demarrer(); });
 addEventListener('hashchange', () => { if (window.Acces.estOuvert() && location.hash.startsWith('#t=')) demarrer(); });

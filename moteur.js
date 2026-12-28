@@ -236,31 +236,44 @@ function socAu(pr, arrets, c, x) {
 }
 
 /* Meilleure suite d'arrêts (durée totale minimale), ou null si aucune ne convient.
-   borne.malus (facultatif) : minutes fictives, pour ne retenir un réseau d'appoint que s'il fait gagner davantage. */
+   borne.malus (facultatif) : minutes fictives, pour ne retenir un réseau d'appoint que s'il fait gagner davantage.
+   borne.impose : arrêt obligatoire. borne.cible et borne.min : niveaux de départ et d'arrivée choisis à la main.
+   c.malusArret (facultatif) : minutes fictives par arrêt, pour préférer un trajet avec moins d'arrêts. */
 function planAuto(pr, bornes, c) {
   const st = [...bornes].sort((x, y) => x.km - y.km), n = st.length;
-  if (c.socDepart - besoin(pr, c, null, null) >= c.socArrivee) return [];
-  const lab = st.map(() => null);
+  // Prochain arrêt obligatoire après chaque station : on ne peut pas le sauter.
+  const borneMax = Array(n + 1).fill(n);
+  for (let i = n - 1; i >= 0; i--) borneMax[i] = st[i].impose ? i : borneMax[i + 1];
+  if (borneMax[0] === n && c.socDepart - besoin(pr, c, null, null) >= c.socArrivee) return [];
+  // Par station, les façons d'y arriver qui ne sont battues ni en durée ni en batterie
+  const lab = st.map(() => []);
+  const ajouter = (l, x) => {
+    if (l.some(y => y.cout <= x.cout && y.soc >= x.soc - 0.01)) return;
+    for (let k = l.length - 1; k >= 0; k--) if (x.cout <= l[k].cout && x.soc >= l[k].soc - 0.01) l.splice(k, 1);
+    l.push(x);
+  };
+  const passage = s => (s ? (s.detourMin || 0) + (s.malus || 0) + (c.malusArret || 0) : 0);
   let fin = null;
-  st.forEach((s, j) => {
-    const a = c.socDepart - besoin(pr, c, null, s);
-    if (a >= c.socMin) lab[j] = { cout: (s.detourMin || 0) + (s.malus || 0), soc: a, prec: -1 };
-  });
+  for (let j = 0; j < n && j <= borneMax[0]; j++) {
+    const a = c.socDepart - besoin(pr, c, null, st[j]);
+    if (a >= seuil(st[j], c)) lab[j].push({ cout: passage(st[j]), soc: a, borne: st[j], prec: null });
+  }
   for (let i = 0; i < n; i++) {
-    if (!lab[i]) continue;
-    const fixe = lab[i].cout + ARRET_FIXE;
-    for (let j = i + 1; j <= n; j++) {
-      const s = st[j] || null, requis = besoin(pr, c, st[i], s) + (s ? c.socMin : c.socArrivee);
-      if (requis > c.socMax) continue;
-      const dep = Math.max(lab[i].soc, requis);
-      const cout = fixe + tempsCharge(lab[i].soc, dep, st[i].kw, c) + (s ? (s.detourMin || 0) + (s.malus || 0) : 0);
-      if (!s) { if (!fin || cout < fin.cout) fin = { cout, prec: i }; }
-      else if (!lab[j] || cout < lab[j].cout) lab[j] = { cout, soc: dep - requis + c.socMin, prec: i };
+    for (let j = i + 1; lab[i].length && j <= borneMax[i + 1]; j++) {
+      const s = st[j] || null, b = besoin(pr, c, st[i], s), requis = b + seuil(s, c), choisi = st[i].cible;
+      if (choisi == null && requis > c.socMax) continue;
+      for (const l of lab[i]) {
+        const dep = Math.max(l.soc, choisi != null ? choisi : requis);
+        if (dep < requis) continue;
+        const cout = l.cout + ARRET_FIXE + tempsCharge(l.soc, dep, st[i].kw, c) + passage(s);
+        if (!s) { if (!fin || cout < fin.cout) fin = { cout, prec: l }; }
+        else ajouter(lab[j], { cout, soc: dep - b, borne: s, prec: l });
+      }
     }
   }
   if (!fin) return null;
   const res = [];
-  for (let i = fin.prec; i >= 0; i = lab[i].prec) res.unshift(st[i]);
+  for (let l = fin.prec; l; l = l.prec) res.unshift(l.borne);
   return res;
 }
 

@@ -130,3 +130,15 @@ test('état : un point sans nouvelle depuis 7 jours est sans info', () => {
   const e = M.etatStation({ pdc: ['A', 'B', 'C'] }, d, t);
   assert.deepEqual([e.libres, e.inconnus, e.hs, e.enPanne], [1, 1, 1, false]);
 });
+test('niveau de départ choisi : la suite est replanifiée, arrêts imposés gardés', () => {
+  const pr = M.profil(ligne(650), null, C), b = [150, 200, 260, 330, 400, 460, 540].map((km, i) => ({ id: i, km, kw: 300, detourKm: 1, detourMin: 2 }));
+  const base = M.planAuto(pr, b, C); assert.ok(base.length >= 2);
+  const un = { ...base[0], impose: true, cible: 100 }, suite = M.planAuto(pr, [un, ...b.filter(x => x.km > un.km)], C);
+  assert.equal(suite[0].id, un.id); assert.equal(suite[0].cible, 100); assert.ok(M.simuler(pr, suite, C).ok); assert.ok(suite.length <= base.length);
+  // Trajet court, arrêt imposé avec départ élevé : aucun autre arrêt n'est nécessaire.
+  const court = M.profil(ligne(420), null, C), p2 = M.planAuto(court, [{ ...b[1], impose: true, cible: 90 }, ...b.slice(2)], C);
+  assert.deepEqual(p2.map(x => x.id), [1]);
+  // Départ trop bas pour finir : un arrêt est ajouté.
+  assert.ok(M.planAuto(court, [{ ...b[1], impose: true, cible: 30 }, ...b.slice(2, 4)], C).length > 1);
+  assert.equal(M.planAuto(pr, [{ ...b[0], impose: true, cible: 20 }], C), null);
+});
