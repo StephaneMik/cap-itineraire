@@ -108,3 +108,4 @@ body.verrouille { display: grid; grid-template-columns: 1fr; place-items: center
 /* Masquée sans type=password, sinon le téléphone propose d'enregistrer un mot de passe à chaque calcul. */
 #cleTomtom { -webkit-text-security: disc; }
 .lieu .mode { min-width: 0; width: 52px; height: 32px; padding: 0; font-size: 13px; color: var(--pd); }
+.cle-detour { display: inline-flex; align-items: center; gap: 5px; } .cle-detour::before { content: ''; width: 20px; height: 5px; border-radius: 3px; background: #FF6A00; }
