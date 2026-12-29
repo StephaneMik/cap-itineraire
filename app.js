@@ -119,7 +119,7 @@ function dessinerLieux() {
   R.lieux.forEach((l, i) => {
     const fin = i === R.lieux.length - 1, etape = i > 0 && !fin, nom = i === 0 ? 'Départ' : fin ? 'Arrivée' : 'Étape';
     const d = document.createElement('div'); d.className = 'lieu';
-    d.innerHTML = `<button type="button" class="poignee" title="Glisser pour changer l’ordre" aria-label="Déplacer : ${nom}${l ? ' ' + esc(l.nom) : ''}. Glisser, ou flèches haut et bas">⠿</button><label for="lieu${i}">${nom}</label><input id="lieu${i}" placeholder="Ville ou adresse" value="${esc(l ? l.nom : '')}">` +
+    d.innerHTML = `<button type="button" class="poignee" title="Glisser pour changer l’ordre" aria-label="Déplacer : ${nom}${l ? ' ' + esc(l.nom) : ''}. Glisser, ou flèches haut et bas">⠿</button><label for="lieu${i}">${nom}</label><input id="lieu${i}" autocomplete="off" placeholder="Ville ou adresse" value="${esc(l ? l.nom : '')}">` +
       `<button type="button" class="oter" aria-label="${etape ? 'Retirer cette étape' : fin ? 'Effacer l’arrivée' : 'Effacer le départ'}">✕</button>` + '<div class="sugg" hidden></div>';
     const inp = d.querySelector('input'), sg = d.querySelector('.sugg'); let t, n = 0;
     inp.oninput = () => {

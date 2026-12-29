@@ -105,3 +105,5 @@ body.verrouille { display: grid; grid-template-columns: 1fr; place-items: center
 #lieux.glisse .lieu.tenu { transition: none; z-index: 6; background: var(--pl); border-radius: 8px; box-shadow: 0 6px 18px #0003; } #lieux.glisse .poignee { cursor: grabbing; }
 @media (prefers-reduced-motion: reduce) { #lieux.glisse .lieu { transition: none; } }
 .carte-pleine #etat { z-index: 1100; bottom: 28px; }
+/* Masquée sans type=password, sinon le téléphone propose d'enregistrer un mot de passe à chaque calcul. */
+#cleTomtom { -webkit-text-security: disc; }
