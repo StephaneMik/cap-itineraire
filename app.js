@@ -65,6 +65,14 @@ plein.onAdd = () => {
   L.DomEvent.disableClickPropagation(b); b.onclick = () => (estPlein() ? fermerPlein() : ouvrirPlein()); return b;
 };
 plein.addTo(carte);
+/* Pendant le suivi : ramène la carte sur la position et la fait suivre */
+const recentrage = L.control({ position: 'bottomleft' });
+recentrage.onAdd = () => {
+  const b = L.DomUtil.create('button', 'plein-ecran'); b.type = 'button'; b.id = 'maPosition'; b.textContent = '◎ Ma position'; b.hidden = true;
+  L.DomEvent.disableClickPropagation(b); b.onclick = () => centrer(true); return b;
+};
+recentrage.addTo(carte);
+carte.on('dragstart', () => centrer(false));
 const estPlein = () => document.body.classList.contains('carte-pleine');
 function basculerPlein(oui) {
   const entier = calque.getLayers().filter(l => l.getBounds).reduce((b, l) => b.extend(l.getBounds()), L.latLngBounds([])), tout = entier.isValid() && carte.getBounds().contains(entier);
@@ -72,7 +80,7 @@ function basculerPlein(oui) {
   document.body.classList.toggle('carte-pleine', oui); $('plein').textContent = oui ? '✕ Fermer la carte' : '⤢ Plein écran';
   carte.invalidateSize({ animate: false });
   if (tout) carte.fitBounds(entier, { padding: [30, 30], animate: false }); // vue d'ensemble : on profite de la place
-  if (!oui) scrollTo(0, defile);
+  if (!oui) scrollTo(0, defile); else suivreCarte();
 }
 function ouvrirPlein() { if (!estPlein()) { history.pushState({ carte: true }, ''); basculerPlein(true); } }
 function fermerPlein() { if (estPlein()) history.back(); }
@@ -521,6 +529,7 @@ for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { touche =
 function veiller() {
   clearInterval(minuteur); minuteur = null;
   if (suivi) { clearInterval(suivi.minuteur); suivi.minuteur = null; }
+  localiser(!document.hidden);
   if (document.hidden) return noterSuivi();
   minuteur = setInterval(() => { if (!suivi && Date.now() - touche < INACTIF_MS) actualiser(RELEVE_MS - 60000); }, RELEVE_MS);
   if (suivi) suivi.minuteur = setInterval(pointer, SUIVI_MS);
@@ -817,7 +826,7 @@ function afficherBornes(r, pr, c) {
     l.onmouseleave = () => { clearTimeout(vise); clearTimeout(deplace); viser(b, false); };
     l.querySelector('input').onfocus = e => { if (e.target.matches(':focus-visible')) viser(b, true); }; l.querySelector('input').onblur = () => viser(b, false);
     l.querySelector('.voir').onclick = e => { // téléphone : pas de survol
-      e.preventDefault(); ouvrirPlein();
+      e.preventDefault(); centrer(false); ouvrirPlein();
       carte.setView(ll(b.p), Math.max(12, carte.getZoom()), { animate: false }); marqueurs.get(b.id).openPopup();
     };
     $('bornes').append(l);
@@ -892,14 +901,14 @@ function proposerReprise() {
     if (suivi !== s) return;
     s.occupe = false;
     if (!routes[actif]) return panneauSuivi('<p>Le trajet n’a pas pu être rechargé. Vérifie ta connexion, puis rouvre l’application.</p>', true);
-    routes[actif].enRoute = x.enRoute; garderEcran(); veiller(); pointer();
+    routes[actif].enRoute = x.enRoute; garderEcran(); centrer(true); veiller(); pointer();
   };
 }
 function arreterSuivi() {
   if (!suivi) return;
   oublierSuivi();
   clearInterval(suivi.minuteur); if (suivi.ecran) suivi.ecran.release().catch(() => {});
-  Object.assign(R, suivi.avant); suivi.moi && suivi.moi.remove(); suivi = null; $('suivi').hidden = true; $('suivre').hidden = false; remplir(); garder();
+  Object.assign(R, suivi.avant); suivi.moi && suivi.moi.remove(); suivi = null; localiser(false); centrer(false); $('suivi').hidden = true; $('suivre').hidden = false; remplir(); garder();
   if (routes[actif] && routes[actif].enRoute) { // tronçon calculé en route : il ne doit pas remplacer le trajet complet
     fermerTrajet();
     etat('Suivi arrêté. Relance le calcul pour revoir le trajet complet.');
@@ -911,7 +920,7 @@ $('suivre').onclick = async () => {
   if (!routes[actif]) return;
   suivi = { avant: { lieux: R.lieux, retour: R.retour, socDepart: R.socDepart } }; $('suivre').hidden = true; dessinerJours(); dessinerLieux();
   panneauSuivi('<p>Recherche de ta position…</p>'); $('suivi').scrollIntoView({ block: 'start' }); garderEcran();
-  veiller(); noterSuivi();
+  centrer(true); veiller(); noterSuivi();
   pointer();
 };
 const placesEtapes = r => M.placer(r.tr, trajet().slice(1, -1).filter(Boolean).map(pt));
@@ -923,11 +932,40 @@ function situer(r, p, s) {
   const suite = l.filter(x => x.km >= (s.km || 0) - 3);
   return (suite.length ? suite : l).reduce((m, x) => (ecart(x) < ecart(m) ? x : m));
 }
+/* Position en direct : le GPS n'est lu en continu que pendant le suivi, application à l'écran. */
+let gps = null;
+function localiser(oui) {
+  if (gps !== null) { navigator.geolocation.clearWatch(gps); gps = null; }
+  if (oui && suivi) gps = navigator.geolocation.watchPosition(x => situerMoi([x.coords.longitude, x.coords.latitude], x.coords.heading), () => {}, { enableHighAccuracy: true, maximumAge: 1000, timeout: 30000 });
+}
+function situerMoi(p, cap) {
+  const s = suivi; if (!s) return;
+  const pas = s.fix ? M.distance(s.fix.p, p) : 0;
+  if (Number.isFinite(cap)) s.cap = cap;
+  else if (pas > 10) { const f = Math.PI / 180; s.cap = Math.atan2((p[0] - s.fix.p[0]) * Math.cos(p[1] * f), p[1] - s.fix.p[1]) / f; }
+  s.fix = { p: s.fix && pas <= 10 ? s.fix.p : p, vu: p, t: Date.now() };
+  if (s.moi) s.moi.setLatLng(ll(p));
+  else s.moi = L.marker(ll(p), { icon: L.divIcon({ className: 'moi', iconSize: [30, 30], iconAnchor: [15, 15], html: '<svg viewBox="-15 -15 30 30"><circle r="12"/><path d="M0-8 6 7 0 3.5-6 7Z"/><circle class="point" r="5"/></svg>' }), interactive: false, keyboard: false, zIndexOffset: 1000, alt: 'Ma position' }).addTo(carte);
+  const e = s.moi.getElement(); e.classList.toggle('cap', s.cap != null); if (s.cap != null) e.firstChild.style.transform = `rotate(${Math.round(s.cap)}deg)`;
+  suivreCarte();
+}
+/* La carte suit la voiture, seulement si elle est visible : inutile de charger des fonds de carte pour rien. */
+function suivreCarte() {
+  if (!suivi || !suivi.centre || !suivi.fix) return;
+  const c = $('carte').getBoundingClientRect(); if (c.bottom < 60 || c.top > innerHeight) return;
+  if (suivi.zoome) carte.panTo(ll(suivi.fix.vu), { animate: true, duration: 0.5 });
+  else { suivi.zoome = true; carte.setView(ll(suivi.fix.vu), Math.max(14, carte.getZoom()), { animate: false }); }
+}
+function centrer(oui) {
+  $('maPosition').hidden = !suivi || oui; if (!suivi) return;
+  if (oui) suivi.zoome = false;
+  suivi.centre = oui; suivreCarte();
+}
 async function pointer() {
   const s = suivi, r = routes[actif]; if (!s || !r || s.occupe || document.hidden) return;
   s.occupe = true;
   try {
-    const p = await positionActuelle(); if (suivi !== s) return;
+    const p = s.fix && Date.now() - s.fix.t < 15000 ? s.fix.vu : await positionActuelle(); if (suivi !== s) return;
     const pj = situer(r, p, s), total = r.tr.km[r.tr.km.length - 1];
     const T = trajet(), fin = T[T.length - 1];
     if (M.distance(p, fin.p) < 500 && pj.km > total / 2) { arreterSuivi(); return etat('Tu es arrivé : le suivi est terminé, plus rien ne tourne.'); }
@@ -935,7 +973,7 @@ async function pointer() {
     const c = conditions(), pr = profil(r), sim = M.simuler(pr, choisies(r), c);
     if (suivi !== s) return;
     s.km = pj.km;
-    if (s.moi) s.moi.setLatLng(ll(p)); else s.moi = L.circleMarker(ll(p), { radius: 9, color: '#fff', weight: 3, fillColor: '#1F5FBF', fillOpacity: 1 }).addTo(carte);
+    situerMoi(p);
     const soc = Math.round(M.socAu(pr, sim.arrets, c, pj.km));
     const places = placesEtapes(r), via = T.slice(1, -1).filter((l, i) => places[i] > pj.km + 1);
     const libre = S.tomtom(cleTT(), [p, ...via.map(pt), fin.p]), hors = pj.ecart > 1500;
@@ -975,7 +1013,7 @@ async function nouveauTrajet(mieux, p, via, soc) {
     const l = M.ligne(mieux.pts), brut = await S.parTrace(mieux.pts) || (await S.itineraires([p, M.pointAu(l, l.km[l.km.length - 1] / 2), mieux.pts[mieux.pts.length - 1]]))[0];
     if (moi !== jeton || suivi !== s) return;
     const T = trajet(); R.lieux = [{ nom: 'Ma position', p }, ...via, T[T.length - 1]]; R.retour = false; R.socDepart = niveau;
-    routes = [versRoute(brut, { enRoute: true })]; s.km = 0; s.origine = null; choix.clear(); await lireTrafic(routes[0]); dessinerLieux(); $('socDepart').value = Math.round(niveau);
+    routes = [versRoute(brut, { enRoute: true })]; s.km = 0; s.origine = null; s.zoome = false; choix.clear(); await lireTrafic(routes[0]); dessinerLieux(); $('socDepart').value = Math.round(niveau);
     await ouvrir(0);
     if (suivi === s) panneauSuivi('<p><b>Nouveau trajet prêt</b>, recharges recalculées. Relance le guidage ci-dessous.</p>');
   } catch { if (suivi === s) panneauSuivi('<p>Le nouveau trajet n’a pas pu être calculé. L’ancien reste affiché.</p>', true); }
