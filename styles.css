@@ -107,3 +107,4 @@ body.verrouille { display: grid; grid-template-columns: 1fr; place-items: center
 .carte-pleine #etat { z-index: 1100; bottom: 28px; }
 /* Masquée sans type=password, sinon le téléphone propose d'enregistrer un mot de passe à chaque calcul. */
 #cleTomtom { -webkit-text-security: disc; }
+.lieu .mode { min-width: 0; width: 52px; height: 32px; padding: 0; font-size: 13px; color: var(--pd); }

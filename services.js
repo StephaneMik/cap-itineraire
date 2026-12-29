@@ -31,12 +31,12 @@ async function chercher(q) {
     json('https://photon.komoot.io/api?limit=6&lang=fr&q=' + encodeURIComponent(q), {}, 8000)]);
   if (fr.status === 'rejected' && monde.status === 'rejected') throw new Error('recherche d’adresse indisponible');
   const a = ((fr.value && fr.value.features) || []).map(f => ({
-    nom: f.properties.label, detail: (f.properties.context || '').split(', ').slice(0, 2).join(', '), p: f.geometry.coordinates }));
+    commune: f.properties.type === 'municipality', nom: f.properties.label, detail: (f.properties.context || '').split(', ').slice(0, 2).join(', '), p: f.geometry.coordinates }));
   const frKo = !a.length;
   const b = ((monde.value && monde.value.features) || []).filter(f => frKo || f.properties.countrycode !== 'FR').map(f => {
     const x = f.properties;
     return { nom: [x.name || [x.housenumber, x.street].filter(Boolean).join(' '), x.city !== x.name && x.city].filter(Boolean).join(', '),
-      detail: [x.state, x.country].filter(Boolean).join(', '), p: f.geometry.coordinates, ville: x.type === 'city' };
+      detail: [x.state, x.country].filter(Boolean).join(', '), p: f.geometry.coordinates, ville: x.type === 'city', commune: x.type === 'city' };
   });
   // Une ville étrangère (Turin, Bruxelles) passe avant les rues françaises approchantes,
   // sauf si le texte saisi est le début d'une commune française ou contient un numéro.
@@ -55,6 +55,19 @@ function itineraires(points) {
     if (r.code !== 'Ok') throw new Error(r.message || r.code);
     return r.routes;
   });
+}
+
+/* Étape « Via » : le point désigné (la mairie, souvent) est rarement sur la route, y aller fait faire un crochet.
+   On relie directement l'amont et l'aval, puis on prend le point de cette route le plus proche. null si elle passe trop loin. */
+async function passage(avant, apres, p) {
+  const [a, b] = [avant, apres].map(l => M.lireTrajet({ legs: [l] })), la = a.km[a.km.length - 1], lb = b.km[b.km.length - 1];
+  if (!(la > 0 && lb > 0)) return null;
+  for (const f of [3, 1.5]) {
+    const [r] = await itineraires([M.pointAu(a, Math.max(la / 2, la - f)), M.pointAu(b, Math.min(lb / 2, f))]);
+    const q = M.lireTrajet(r).pts.reduce((m, x) => { const d = M.distance(x, p); return d < m.d ? { d, x } : m; }, { d: 1500, x: null });
+    if (q.x) return q.x;
+  }
+  return null;
 }
 
 /* ---- Variantes ---- */
@@ -221,5 +234,5 @@ async function detours(tr, liste, suivi) {
     await pause(1000);
   }
 }
-return { variantes, parTrace, tomtom, trafic, chercher, itineraires, altitudes, bornesFrance, bornesOSM, commune, direct, detours };
+return { passage, variantes, parTrace, tomtom, trafic, chercher, itineraires, altitudes, bornesFrance, bornesOSM, commune, direct, detours };
 })();
