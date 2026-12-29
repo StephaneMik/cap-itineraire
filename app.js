@@ -266,7 +266,7 @@ function dessinerReseaux() {
 }
 $('form').addEventListener('change', e => {
   const id = e.target.id;
-  if (id.startsWith('lieu') || id.startsWith('mes') || id === 'cleTomtom') return;
+  if (id.startsWith('lieu') || id.startsWith('mes') || id === 'cleTomtom' || id.startsWith('code')) return;
   if (id === 'retour' || id === 'retourEtapes') { R[id] = e.target.checked; garder(); dessinerLieux(); return aCalculer(); }
   if (id === 'vehicule') return changerVoiture(e.target.value);
   const borner = (el, d) => { const v = el.value === '' || isNaN(+el.value) ? d : Math.min(+el.max, Math.max(+el.min, +el.value)); el.value = v; return v; };
@@ -1076,6 +1076,17 @@ function dessinerTrajets() {
 $('favori').onclick = () => { const l = lireTrajets(), x = l.find(y => y.id === cleTrajet(trajet())); if (x) { x.favori = !x.favori; ecrireTrajets(l); etat(x.favori ? 'Ajouté aux favoris, dans « Mes trajets ».' : 'Retiré des favoris.'); } };
 $('ordre').onclick = () => { R.inverse = !R.inverse; garder(); afficher(); };
 $('verrouiller').onclick = () => window.Acces.verrouiller();
+$('changerCode').onclick = async () => {
+  const b = $('changerCode'), msg = $('codeMsg'); b.disabled = true; $('copierEmpreinte').hidden = true; msg.classList.remove('rouge'); msg.textContent = 'Vérification…';
+  try {
+    const x = await window.Acces.changer($('codeActuel').value, $('codeNouveau').value);
+    $('codeActuel').value = $('codeNouveau').value = '';
+    msg.textContent = `Code changé sur cet appareil : ${x.code}. Note-le. Tes autres appareils gardent l’ancien code tant que l’empreinte du nouveau n’est pas publiée.`;
+    $('copierEmpreinte').hidden = false; $('copierEmpreinte').onclick = () => navigator.clipboard.writeText('Empreinte du code Cap Itinéraire : ' + x.empreinte).then(() => etat('Empreinte copiée. Elle ne contient pas ton code.'), () => etat('Copie impossible sur ce navigateur.', true));
+  } catch (e) { msg.classList.add('rouge'); msg.textContent = e.message; }
+  b.disabled = false;
+};
+for (const k of ['codeActuel', 'codeNouveau']) $(k).onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('changerCode').click(); } };
 $('oublier').onclick = () => { if (confirm('Effacer les trajets, favoris et réglages de cet appareil, et redemander le code ?')) window.Acces.oublier(); };
 
 veiller();

@@ -19,7 +19,7 @@ Les réglages restent sur l'appareil. Les lieux saisis et le tracé sont envoyé
 Géoplateforme IGN (adresses, altitudes), Photon (adresses hors de France), OSRM et Valhalla (itinéraires), TomTom si une clé est saisie (circulation), Overpass (bornes hors de France), OpenStreetMap (fond de carte).
 
 ## Accès
-Un code est demandé sur chaque nouvel appareil ; un appareil de confiance ne le redemande pas. Nouveau code : `node outils/code.js`, puis
+Un code est demandé sur chaque nouvel appareil ; un appareil de confiance ne le redemande pas. Le code se change par appareil dans « Accès et appareil ». Nouveau code pour tous : `node outils/code.js`, puis
 publier `acces.js`. C'est un verrou d'usage : le code source est public, mais aucun trajet ni favori ne quitte l'appareil.
 
 ## Bornes

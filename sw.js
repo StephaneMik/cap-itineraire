@@ -1,5 +1,5 @@
 /* L'application s'ouvre hors ligne ; le calcul d'un trajet demande une connexion. */
-const PREFIXE = 'cap-itineraire-', CACHE = PREFIXE + 'v18';
+const PREFIXE = 'cap-itineraire-', CACHE = PREFIXE + 'v19';
 const ASSETS = ['./', 'index.html', 'styles.css', 'moteur.js', 'services.js', 'acces.js', 'app.js', 'bornes-france.json', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'vendor/leaflet.js', 'vendor/leaflet.css',
   ...['allego', 'atlante', 'bump', 'driveco', 'electra', 'engie', 'fastned', 'ionity', 'izivia', 'leclerc', 'lidl', 'powerdot', 'tesla', 'zunder'].map(x => `logos/${x}.png`), 'logos/total.jpg'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS))); self.skipWaiting(); });

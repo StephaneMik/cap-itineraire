@@ -90,6 +90,14 @@
     <details><summary>Accès et appareil</summary>
       <p class="note" id="etatAcces"></p>
       <div class="ligne"><button type="button" id="verrouiller">Verrouiller</button><button type="button" id="oublier">Retirer cet appareil</button></div>
+      <p><b>Changer le code</b></p>
+      <div class="grille">
+        <label>Code actuel <input id="codeActuel" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+        <label>Nouveau code <input id="codeNouveau" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+      </div>
+      <p class="note">Au moins 8 lettres sans accent ou chiffres. Majuscules, espaces et tirets ne comptent pas.</p>
+      <div class="ligne"><button type="button" id="changerCode">Changer le code</button><button type="button" id="copierEmpreinte" hidden>Copier l’empreinte</button></div>
+      <p id="codeMsg" class="note" role="status"></p>
     </details>
   </form>
   <section id="liste" hidden>
