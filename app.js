@@ -637,12 +637,42 @@ function dessinerIncidents() {
   });
 }
 const txtIncident = (x, ici) => `${x.cause[0].toUpperCase() + x.cause.slice(1)} ${ici === undefined ? 'au km ' + nb(x.km0) : 'dans ' + nb(Math.max(0, x.km0 - ici)) + ' km'}${x.min >= 1 ? ', +' + duree(x.min) : ''}`;
+/* Le trait vert passe par les bornes choisies : autour de chaque arrêt, il suit la vraie route jusqu'à la borne et retour.
+   Mêmes 15 km avant et après que pour le calcul du détour, sans dépasser l'arrêt ou l'étape d'à côté. */
+let trait = null, tracage = 0;
+async function tracerArrets() {
+  const r = routes[actif], moi = ++tracage; if (!r || !trait) return;
+  const total = r.tr.km[r.tr.km.length - 1], l = choisies(r), reperes = [0, ...placesEtapes(r), total]; r.crochets = r.crochets || new Map();
+  const troncons = l.map((b, i) => {
+    const a = Math.max(b.km - 15, i ? (l[i - 1].km + b.km) / 2 : 0, ...reperes.filter(k => k <= b.km)), z = Math.min(b.km + 15, i < l.length - 1 ? (l[i + 1].km + b.km) / 2 : total, ...reperes.filter(k => k > b.km));
+    return { b, a, z, cle: [b.id, a.toFixed(1), z.toFixed(1)].join() };
+  });
+  const poser = () => {
+    const pts = []; let k = 0;
+    for (const t of troncons) {
+      const c = r.crochets.get(t.cle); if (!c) continue;
+      const i = M.indiceAu(r.tr.km, t.a), j = M.indiceAu(r.tr.km, t.z);
+      for (; k <= i; k++) pts.push(r.tr.pts[k]);
+      for (const p of c) pts.push(p); k = Math.max(k, j);
+    }
+    for (; k < r.tr.pts.length; k++) pts.push(r.tr.pts[k]);
+    trait.setLatLngs(pts.map(ll));
+  };
+  poser();
+  if ($('auto').disabled) return; // calcul en cours : les arrêts peuvent encore changer
+  for (const t of troncons.filter(x => !r.crochets.has(x.cle))) {
+    const c = await S.crochet(M.pointAu(r.tr, t.a), t.b.p, M.pointAu(r.tr, t.z)).catch(() => null);
+    if (c) r.crochets.set(t.cle, c);
+    if (moi !== tracage) return;
+    if (c) poser();
+  }
+}
 function dessinerTrace(garderVue) {
   calque.clearLayers();
   routes.forEach((r, i) => { if (i !== actif) L.polyline(r.tr.pts.map(ll), { color: '#7C8A88', weight: 4, opacity: .7 }).on('click', () => ouvrir(i)).addTo(calque); });
-  const t = L.polyline(routes[actif].tr.pts.map(ll), { color: '#0F6E6E', weight: 6, opacity: .85 }).addTo(calque);
+  const t = trait = L.polyline(routes[actif].tr.pts.map(ll), { color: '#0F6E6E', weight: 6, opacity: .85 }).addTo(calque);
   R.lieux.forEach(l => l && L.circleMarker(ll(l.p), { radius: 7, color: '#1E2B2B', weight: 3, fillColor: '#fff', fillOpacity: 1 }).bindTooltip(esc(l.nom)).addTo(calque));
-  dessinerIncidents();
+  dessinerIncidents(); tracerArrets();
   if (!garderVue) carte.fitBounds(t.getBounds(), { padding: [30, 30] });
 }
 const txtDetour = b => b.detourKm < 0.3 && b.detourMin < 1 ? 'sans détour' : `${b.estime ? '≈ ' : ''}+${nb(b.detourKm, 1)} km, +${Math.round(b.detourMin)} min`;
@@ -750,7 +780,7 @@ function afficher() {
   const T = trajet(), fin = T[T.length - 1], liFin = li(`<b>${esc(fin?.nom ?? 'Arrivée')}</b><p class="note">Arrivée à ${nb(Math.max(0, s.socFinal))} %, après ${duree(s.minutes)}</p>`);
   if (fin) liens(liFin, fin.p, async () => fin.nom);
   $('deroule').replaceChildren(ol);
-  afficherBornes(r, pr, c); lienMaps(r, s); historiser(pr, s);
+  afficherBornes(r, pr, c); tracerArrets(); lienMaps(r, s); historiser(pr, s);
   $('sources').textContent = (r.relief ? (r.relief.part < 0.98 ? 'Relief pris en compte sur la partie française seulement. ' : '') : r.relief === null ? 'Relief indisponible : consommation calculée à plat. ' : '') +
     `État des bornes : base nationale transport.data.gouv.fr, tel que publié par les opérateurs. Il décrit l’instant présent, pas l’heure de ton passage. Durées calculées avec tes vitesses moyennes, plus ${M.ARRET_FIXE} min par arrêt${r.trafic ? ' et les retards de circulation TomTom' : ', sans circulation'}.`;
 }

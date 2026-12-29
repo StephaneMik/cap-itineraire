@@ -70,6 +70,13 @@ async function passage(avant, apres, p) {
   return null;
 }
 
+/* Tracé réel pour aller recharger : de la route à la borne, puis retour sur la route */
+const crochet = (a, p, b) => premier(OSRM, async base => {
+  const x = await json(`${base}/route/v1/driving/${[a, p, b].map(q => q.map(v => v.toFixed(6)).join(',')).join(';')}?overview=full&geometries=geojson&continue_straight=false`, {}, 20000);
+  if (x.code !== 'Ok') throw new Error(x.code);
+  return x.routes[0].geometry.coordinates;
+});
+
 /* ---- Variantes ---- */
 function decoder(s) { // tracé compressé de Valhalla -> [[lon, lat], …]
   const r = []; let i = 0, a = 0, o = 0;
@@ -234,5 +241,5 @@ async function detours(tr, liste, suivi) {
     await pause(1000);
   }
 }
-return { passage, variantes, parTrace, tomtom, trafic, chercher, itineraires, altitudes, bornesFrance, bornesOSM, commune, direct, detours };
+return { crochet, passage, variantes, parTrace, tomtom, trafic, chercher, itineraires, altitudes, bornesFrance, bornesOSM, commune, direct, detours };
 })();
