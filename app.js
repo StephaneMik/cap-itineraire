@@ -530,7 +530,7 @@ function annoter(r, pr) {
 function candidates(r, pr) {
   const dans = b => (b.passage - Date.now()) / 36e5;
   // Stations fermées ou en panne écartées. Réseau d'appoint, station pleine atteinte dans les 2 h ou points HS : retenus seulement si le gain dépasse le malus.
-  return visibles(r).filter(b => b.kw >= R.kwMin && !b.indispo).map(b => ({ ...b,
+  return visibles(r).filter(b => b.kw >= R.kwMin && !b.indispo && !(r.refus && r.refus.has(b.id))).map(b => ({ ...b,
     malus: (R.appoint.includes(b.op) ? MALUS : 0) + (b.etat && b.etat.occupes && !b.etat.libres && dans(b) < 2 ? MALUS : 0) + (b.etat && !(b.etat.enPanne && !M.ouverte(b.horaires, Date.now())) ? 10 * b.etat.hs / b.etat.total : 0) }));
 }
 /* Choisit les arrêts. garde : arrêts à conserver ; les autres sont cherchés après le km `depuis`. Renvoie le plan, ou null sans rien changer. */
@@ -549,19 +549,26 @@ function planifier(r, garde, depuis, malusArret, reglages = new Map()) {
   }
   return plan;
 }
-function bilan(avant, plan, sinon) {
+/* Durée totale et arrivée du trajet affiché, avec l'écart par rapport à `minutes` */
+const simulation = () => M.simuler(profil(routes[actif]), choisies(routes[actif]), conditions());
+function txtDuree(minutes) {
+  const s = simulation(), d = Math.round(s.minutes) - Math.round(minutes), t0 = departPrevu() || Date.now();
+  if (!s.ok) return 'Attention, la batterie ne suffit pas : vois le résumé.';
+  return `Durée totale ${duree(s.minutes)}${d ? ` (${d > 0 ? '+' : '−'}${duree(Math.abs(d))})` : ', inchangée'}, ${R.retour ? 'retour' : 'arrivée'} vers ${heureJour(t0 + s.minutes * 60000 + (profil(routes[actif]).pause || 0), t0)}.`;
+}
+function bilan(avant, plan, sinon, minutes) {
   const noms = l => l.map(b => b.nom).join(', '), moins = avant.filter(b => !choix.has(b.id)), plus = plan.filter(b => !avant.some(a => a.id === b.id));
-  etat([moins.length && `Arrêt${moins.length > 1 ? 's' : ''} retiré${moins.length > 1 ? 's' : ''} : ${noms(moins)}.`, plus.length && `Ajouté${plus.length > 1 ? 's' : ''} : ${noms(plus)}.`].filter(Boolean).join(' ') || sinon);
+  etat([[moins.length && `Arrêt${moins.length > 1 ? 's' : ''} retiré${moins.length > 1 ? 's' : ''} : ${noms(moins)}.`, plus.length && `Ajouté${plus.length > 1 ? 's' : ''} : ${noms(plus)}.`].filter(Boolean).join(' ') || sinon, minutes == null ? '' : ' ' + txtDuree(minutes)].join(''));
 }
 const regle = b => b.cible != null || b.min != null || b.voulu; // arrêt réglé ou coché à la main
 /* Un niveau a été changé à l'arrêt `id` : les arrêts jusqu'à lui restent, ainsi que ceux cochés à la main ; la suite est replanifiée.
    Charger plus, c'est vouloir s'arrêter moins : un arrêt de plus doit faire gagner au moins 15 min. */
-function replanifier(id) {
+function replanifier(id, minutes) {
   const r = routes[actif], km = r.bornes.find(b => b.id === id).km, avant = choisies(r);
   const plan = planifier(r, avant.filter(b => b.km <= km || b.voulu), km, MALUS, new Map(choix));
   afficher();
   if (!plan) return etat('Avec ce niveau, aucune suite d’arrêts ne convient : les arrêts n’ont pas été changés.', true);
-  bilan(avant, plan, plan.some(b => b.km > km) ? 'Itinéraire recalculé : les arrêts suivants restent utiles.' : 'Itinéraire recalculé.');
+  bilan(avant, plan, plan.some(b => b.km > km) ? 'Itinéraire recalculé : les arrêts suivants restent utiles.' : 'Itinéraire recalculé.', minutes);
 }
 /* Un réglage général a changé : les arrêts sont repensés, sauf ceux réglés à la main et, pendant le suivi, ceux déjà passés. */
 function revoir(souci) {
@@ -573,15 +580,33 @@ function revoir(souci) {
   bilan(avant, plan, garde.length ? 'Itinéraire recalculé, tes arrêts réglés à la main sont conservés.' : 'Itinéraire recalculé : mêmes arrêts.');
 }
 function proposer(souci) {
-  choix.clear();
+  choix.clear(); routes[actif].refus = null;
   const plan = planifier(routes[actif], [], -1, 0);
   afficher();
   if (!plan) etat('Aucun enchaînement de bornes ne permet ce trajet avec ces réglages. Ajoute un opérateur, élargis la distance ou augmente la recharge maximale.', true);
   else etat(souci || '', true);
 }
 $('auto').onclick = () => proposer();
-$('vider').onclick = () => { choix.clear(); afficher(); };
-function basculer(id) { choix.has(id) ? choix.delete(id) : choix.set(id, { ...AUTO(), voulu: true }); etat(''); afficher(); }
+$('vider').onclick = () => { choix.clear(); if (routes[actif]) routes[actif].refus = null; etat(''); afficher(); };
+/* Une borne est cochée ou décochée : les autres arrêts et la durée sont recalculés aussitôt.
+   Une borne retirée n'est plus proposée, jusqu'au prochain calcul ou « Proposer les arrêts ». */
+function basculer(id) {
+  const r = routes[actif], avant = choisies(r), minutes = simulation().minutes, ajout = !choix.has(id), nom = r.bornes.find(b => b.id === id).nom;
+  const ligne = () => document.querySelector(`.borne[data-id="${CSS.escape(id)}"]`), l = ligne(), haut = l && l.getBoundingClientRect().top, focus = l && l.contains(document.activeElement);
+  r.refus = r.refus || new Set();
+  if (ajout) { choix.set(id, { ...AUTO(), voulu: true }); r.refus.delete(id); } else { choix.delete(id); r.refus.add(id); }
+  let plan = null; const pret = !$('auto').disabled;
+  if (pret) {
+    const depuis = suivi && suivi.km ? suivi.km : -1, garde = choisies(r).filter(b => regle(b) || b.km <= depuis);
+    plan = planifier(r, garde, depuis, garde.length ? MALUS : 0);
+  }
+  afficher();
+  // Le résumé change de hauteur : la borne touchée reste sous le doigt.
+  const n = ligne(); if (n && haut != null) { (matchMedia('(max-width: 860px)').matches ? window : $('panneau')).scrollBy({ top: n.getBoundingClientRect().top - haut, behavior: 'instant' }); if (focus) n.querySelector('input').focus({ preventScroll: true }); }
+  if (!pret) return etat('');
+  if (!plan) return etat(`${ajout ? 'Arrêt ajouté' : 'Arrêt retiré'} : ${nom}. Aucune suite d’arrêts ne convient avec ce choix. ${txtDuree(minutes)}`, true);
+  bilan(avant, plan, '', minutes);
+}
 
 /* ---- Affichage ---- */
 const calqueTrafic = L.layerGroup().addTo(carte);
@@ -700,7 +725,7 @@ function afficher() {
       <label class="cible">Repartir avec <select data-k="cible"><option value="">le nécessaire</option>${opts([30, 40, 50, 60, 70, 80, 90, 100], b.cible)}</select></label></div>`);
     liens(e, b.p, () => adresse(b));
     const x = document.createElement('button'); x.type = 'button'; x.textContent = 'Retirer'; x.setAttribute('aria-label', `Retirer l’arrêt ${b.nom}`); x.onclick = () => basculer(b.id); e.querySelector('.liens').append(x);
-    e.querySelectorAll('select').forEach(x => { x.onchange = () => { choix.get(b.id)[x.dataset.k] = x.value ? +x.value : null; $('auto').disabled ? afficher() : replanifier(b.id); }; });
+    e.querySelectorAll('select').forEach(x => { x.onchange = () => { const minutes = simulation().minutes; choix.get(b.id)[x.dataset.k] = x.value ? +x.value : null; $('auto').disabled ? afficher() : replanifier(b.id, minutes); }; });
   });
   etapes(Infinity);
   const T = trajet(), fin = T[T.length - 1], liFin = li(`<b>${esc(fin?.nom ?? 'Arrivée')}</b><p class="note">Arrivée à ${nb(Math.max(0, s.socFinal))} %, après ${duree(s.minutes)}</p>`);
@@ -723,6 +748,7 @@ function afficherBornes(r, pr, c) {
     const avant = choisies(r).filter(x => x.km < b.km), k = avant.length;
     const s = M.simuler(pr, [...avant, { ...b, ...AUTO() }], c), soc = s.arrets[k].arrivee;
     const l = document.createElement('label'); l.className = 'borne' + (soc < 0 ? ' loin' : '');
+    l.dataset.id = b.id;
     l.innerHTML = `<input type="checkbox" ${on ? 'checked' : ''}>${logo(b)}<span>${R.pref.includes(b.op) ? '★ ' : ''}${titre(b)}<small>km ${nb(b.km)}${passage(b)}, ${txtPoints(b)}</small>${txtEtat(b)}<button type="button" class="voir">Voir sur la carte</button></span>
       <span class="det">${txtDetour(b)}<small class="${soc < R.socMin ? 'rouge' : ''}">${soc < 0 ? 'hors de portée' : 'arrivée à ' + nb(soc) + ' %'}</small></span>`;
     l.querySelector('input').onchange = () => basculer(b.id);

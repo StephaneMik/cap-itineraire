@@ -69,7 +69,7 @@ details > label { margin-top: 10px; }
 }
 
 /* Accès, véhicule, trajets enregistrés */
-.verrouille #carte, .verrouille #panneau { display: none; }
+.verrouille #carte, .verrouille #panneau, .verrouille #etat { display: none; }
 body.verrouille { display: grid; grid-template-columns: 1fr; place-items: center; height: 100dvh; }
 #acces { width: min(360px, 88vw); display: grid; gap: 14px; } #acces p { margin: 0; color: var(--red); min-height: 1.4em; } #code { font-size: 20px; letter-spacing: .08em; text-transform: uppercase; }
 .voiture { flex-direction: row; align-items: center; margin-bottom: 8px; } .voiture select { flex: 1; font-weight: 600; margin-left: 6px; }
@@ -104,3 +104,4 @@ body.verrouille { display: grid; grid-template-columns: 1fr; place-items: center
 #lieux.glisse { user-select: none; -webkit-user-select: none; } #lieux.glisse .lieu { transition: transform .15s; }
 #lieux.glisse .lieu.tenu { transition: none; z-index: 6; background: var(--pl); border-radius: 8px; box-shadow: 0 6px 18px #0003; } #lieux.glisse .poignee { cursor: grabbing; }
 @media (prefers-reduced-motion: reduce) { #lieux.glisse .lieu { transition: none; } }
+.carte-pleine #etat { z-index: 1100; bottom: 28px; }
